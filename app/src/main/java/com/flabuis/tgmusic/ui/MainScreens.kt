@@ -136,6 +136,7 @@ private sealed interface Screen {
     data object Home : Screen
     data object Picker : Screen
     data class Playlist(val channel: Channel) : Screen
+    data class AddMusic(val channel: Channel) : Screen
     data object NowPlaying : Screen
     data object Settings : Screen
     data object Lyrics : Screen
@@ -182,7 +183,8 @@ fun MainApp() {
                     onSettings = { push(Screen.Settings) },
                 )
                 Screen.Picker -> PickerScreen(onDone = pop)
-                is Screen.Playlist -> PlaylistScreen(screen.channel, onBack = pop)
+                is Screen.Playlist -> PlaylistScreen(screen.channel, onBack = pop, onAdd = { push(Screen.AddMusic(screen.channel)) })
+                is Screen.AddMusic -> AddMusicScreen(screen.channel, onBack = pop)
                 Screen.NowPlaying -> NowPlayingScreen(onClose = pop, onLyrics = { push(Screen.Lyrics) })
                 Screen.Settings -> SettingsScreen(onBack = pop, onOpenAnime = { push(Screen.AnimeHome) })
                 Screen.Lyrics -> LyricsScreen(onClose = pop)
@@ -438,7 +440,7 @@ private fun PickerScreen(onDone: () -> Unit) {
 // ---------- Playlist ----------
 
 @Composable
-private fun PlaylistScreen(channel: Channel, onBack: () -> Unit) {
+private fun PlaylistScreen(channel: Channel, onBack: () -> Unit, onAdd: () -> Unit) {
     var tracks by remember { mutableStateOf(Library.cachedTracks(channel.id)) }
     var loading by remember { mutableStateOf(tracks == null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -510,6 +512,9 @@ private fun PlaylistScreen(channel: Channel, onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         TopBar("", onBack = onBack) {
+            IconButton(onClick = onAdd, shapes = IconButtonDefaults.shapes()) {
+                Icon(AppIcons.Add, "Добавить музыку")
+            }
             IconButton(onClick = { searching = !searching; if (!searching) query = "" }, shapes = IconButtonDefaults.shapes()) {
                 Icon(Icons.Default.Search, "Поиск")
             }
@@ -1144,7 +1149,7 @@ private fun ToggleIcon(icon: ImageVector, description: String, active: Boolean, 
 // ---------- Shared bits ----------
 
 @Composable
-private fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
+internal fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
