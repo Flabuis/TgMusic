@@ -60,6 +60,27 @@ object Library {
             .apply()
     }
 
+    /** Telegram says a chat was renamed: show the new name. */
+    fun onTitleChanged(chatId: Long, title: String) {
+        val list = _selected.value
+        if (list.none { it.id == chatId && it.title != title }) return
+        setSelected(list.map { if (it.id == chatId) it.copy(title = title) else it })
+    }
+
+    /** Telegram says a chat got a new avatar: forget the old one. */
+    fun onPhotoChanged(chatId: Long) {
+        photos.remove(chatId)
+        noPhoto.remove(chatId)
+    }
+
+    /** Re-reads names of the picked chats (they could be renamed while the app was closed). */
+    suspend fun refreshTitles() {
+        for (ch in _selected.value) {
+            val title = try { Td.send(TdApi.GetChat(ch.id)).title } catch (e: Exception) { continue }
+            onTitleChanged(ch.id, title)
+        }
+    }
+
     fun clear() {
         trackCache.clear()
         setSelected(emptyList())

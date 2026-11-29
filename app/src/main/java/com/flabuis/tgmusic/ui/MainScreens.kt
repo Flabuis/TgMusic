@@ -228,6 +228,7 @@ private fun avatarShape(index: Int): Shape = avatarShapes[Math.floorMod(index, a
 @Composable
 private fun HomeScreen(onOpen: (Channel) -> Unit, onPick: () -> Unit, onSettings: () -> Unit) {
     val channels by Library.selected.collectAsState()
+    LaunchedEffect(Unit) { Library.refreshTitles() }
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var shuffling by remember { mutableStateOf(false) }

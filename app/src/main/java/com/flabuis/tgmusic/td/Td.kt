@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.flabuis.tgmusic.BuildConfig
+import com.flabuis.tgmusic.data.Library
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -103,6 +104,8 @@ object Td {
                 }
             }
             is TdApi.UpdateFile -> _fileUpdates.tryEmit(obj.file)
+            is TdApi.UpdateChatTitle -> Library.onTitleChanged(obj.chatId, obj.title)
+            is TdApi.UpdateChatPhoto -> Library.onPhotoChanged(obj.chatId)
             is TdApi.UpdateNewMessage, is TdApi.UpdateMessageContent, is TdApi.UpdateMessageEdited ->
                 _messageEvents.tryEmit(obj)
             is TdApi.UpdateMessageSendSucceeded -> _sendResults.tryEmit(obj.oldMessageId to null)
