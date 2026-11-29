@@ -140,6 +140,7 @@ private sealed interface Screen {
     data object NowPlaying : Screen
     data object Settings : Screen
     data object Lyrics : Screen
+    data object Equalizer : Screen
     data object AnimeHome : Screen
     data class AnimePage(val result: AnimeResult, val resume: WatchEntry?) : Screen
     data class AnimeVideo(val title: String, val thumb: Int?, val card: BotMessage, val resume: WatchEntry?) : Screen
@@ -186,7 +187,8 @@ fun MainApp() {
                 is Screen.Playlist -> PlaylistScreen(screen.channel, onBack = pop, onAdd = { push(Screen.AddMusic(screen.channel)) })
                 is Screen.AddMusic -> AddMusicScreen(screen.channel, onBack = pop)
                 Screen.NowPlaying -> NowPlayingScreen(onClose = pop, onLyrics = { push(Screen.Lyrics) })
-                Screen.Settings -> SettingsScreen(onBack = pop, onOpenAnime = { push(Screen.AnimeHome) })
+                Screen.Settings -> SettingsScreen(onBack = pop, onOpenAnime = { push(Screen.AnimeHome) }, onOpenEq = { push(Screen.Equalizer) })
+                Screen.Equalizer -> EqualizerScreen(onBack = pop)
                 Screen.Lyrics -> LyricsScreen(onClose = pop)
                 Screen.AnimeHome -> AnimeHomeScreen(
                     onBack = pop,

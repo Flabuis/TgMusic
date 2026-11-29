@@ -4,6 +4,7 @@ import android.app.Application
 import com.flabuis.tgmusic.anime.AnimeHistory
 import com.flabuis.tgmusic.data.CoverArt
 import com.flabuis.tgmusic.data.Downloads
+import com.flabuis.tgmusic.data.Equalizer
 import com.flabuis.tgmusic.data.Library
 import com.flabuis.tgmusic.data.Lyrics
 import com.flabuis.tgmusic.data.Settings
@@ -17,6 +18,7 @@ class TgMusicApp : Application() {
         ApiConfig.init(this)
         Library.init(this)
         CoverArt.init(this)
+        Equalizer.init(this)
         AnimeHistory.init(this)
         Settings.init(this)
         Td.init(this)

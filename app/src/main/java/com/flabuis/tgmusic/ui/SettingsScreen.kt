@@ -58,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.flabuis.tgmusic.data.AppTheme
 import com.flabuis.tgmusic.data.Downloads
+import com.flabuis.tgmusic.data.Equalizer
 import com.flabuis.tgmusic.data.LiveStyle
 import com.flabuis.tgmusic.data.Settings
 import com.flabuis.tgmusic.data.UpdateState
@@ -67,7 +68,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> Unit) {
     val theme by Settings.theme.collectAsState()
     var tab by remember { mutableStateOf(0) }
     var cacheSize by remember { mutableStateOf<Long?>(null) }
@@ -174,6 +175,25 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit) {
             }
 
             Spacer(Modifier.height(16.dp))
+
+            Spacer(Modifier.height(16.dp))
+
+            val eqOn by Equalizer.enabled.collectAsState()
+            val eqPreset by Equalizer.preset.collectAsState()
+            Section("Эквалайзер") {
+                Text(
+                    if (eqOn) "Включён: ${eqPreset.title}" else "Выключен",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onOpenEq,
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(52.dp),
+                ) { Text("Открыть эквалайзер") }
+                Spacer(Modifier.height(8.dp))
+            }
 
             Spacer(Modifier.height(16.dp))
 
