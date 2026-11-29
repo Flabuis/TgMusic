@@ -24,7 +24,9 @@ object CoverArt {
     private val missing = ConcurrentHashMap.newKeySet<Int>()
 
     fun init(context: Context) {
-        dir = File(context.cacheDir, "covers").apply { mkdirs() }
+        // "covers" was keyed by TDLib file ids, which change after a restart: wrong covers. Drop it.
+        File(context.cacheDir, "covers").deleteRecursively()
+        dir = File(context.cacheDir, "covers2").apply { mkdirs() }
     }
 
     /** Id to use as the big cover of a track: its embedded art, then [fallback]. */
@@ -37,24 +39,41 @@ object CoverArt {
     fun fallbackOf(id: Int): Int? = fallbacks[-id]
 
     /**
+     * Saved cover on disk. Named by the file's remote unique id: TDLib's numeric file ids are only
+     * valid until the app restarts, after that the same number can mean another track.
+     */
+    private fun cacheFile(file: TdApi.File): File? =
+        file.remote.uniqueId.takeIf { it.isNotEmpty() }?.let { File(dir, it.filter(Char::isLetterOrDigit) + ".img") }
+
+    /**
      * Picture bytes from the audio file, or null if there is none.
      * Doesn't start downloads of its own (that would fight with playback): waits while the player
      * downloads the file from the start, the cover sits at the very beginning.
      */
-    suspend fun bytes(id: Int): ByteArray? {
+    suspend fun bytes(id: Int): ByteArray? = savedOrRead(id)?.second
+
+    /** Path of the saved cover (for the notification). */
+    suspend fun path(id: Int): String? = savedOrRead(id)?.first?.absolutePath
+
+    private suspend fun savedOrRead(id: Int): Pair<File?, ByteArray>? {
         val audioId = -id
         if (audioId in missing) return null
-        File(dir, "$audioId.img").takeIf { it.exists() }?.let { return withContext(Dispatchers.IO) { it.readBytes() } }
+        var file = Td.send(TdApi.GetFile(audioId))
+        val saved = cacheFile(file)
+        if (saved != null && saved.exists()) {
+            return saved to withContext(Dispatchers.IO) { saved.readBytes() }
+        }
 
         var tryAt = 256 * 1024L // retry with a longer piece of file if the cover is big
         repeat(120) { // up to a minute
-            val f = Td.send(TdApi.GetFile(audioId)).local
+            val f = file.local
             val done = f.isDownloadingCompleted
             if (f.path.isNotEmpty() && (done || f.downloadedPrefixSize >= tryAt)) {
                 val pic = withContext(Dispatchers.IO) { read(f.path) }
                 if (pic != null) {
-                    withContext(Dispatchers.IO) { File(dir, "$audioId.img").writeBytes(pic) }
-                    return pic
+                    val out = cacheFile(file)
+                    if (out != null) withContext(Dispatchers.IO) { out.writeBytes(pic) }
+                    return out to pic
                 }
                 if (done) {
                     missing += audioId
@@ -63,14 +82,9 @@ object CoverArt {
                 tryAt *= 2
             }
             delay(500)
+            file = Td.send(TdApi.GetFile(audioId))
         }
         return null
-    }
-
-    /** Path of the saved cover (for the notification), if it's already been read. */
-    suspend fun path(id: Int): String? {
-        bytes(id) ?: return null
-        return File(dir, "${-id}.img").absolutePath
     }
 
     private fun read(path: String): ByteArray? {
