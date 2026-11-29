@@ -2,6 +2,7 @@ package com.flabuis.tgmusic
 
 import android.app.Application
 import com.flabuis.tgmusic.anime.AnimeHistory
+import com.flabuis.tgmusic.data.CoverArt
 import com.flabuis.tgmusic.data.Downloads
 import com.flabuis.tgmusic.data.Library
 import com.flabuis.tgmusic.data.Lyrics
@@ -15,6 +16,7 @@ class TgMusicApp : Application() {
         super.onCreate()
         ApiConfig.init(this)
         Library.init(this)
+        CoverArt.init(this)
         AnimeHistory.init(this)
         Settings.init(this)
         Td.init(this)

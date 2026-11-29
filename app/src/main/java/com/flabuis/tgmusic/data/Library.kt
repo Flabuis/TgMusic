@@ -200,8 +200,11 @@ object Library {
                     duration = a.duration,
                     size = a.audio.size.takeIf { it > 0 } ?: a.audio.expectedSize,
                     coverSmall = a.albumCoverThumbnail?.file?.id,
-                    coverLarge = (a.externalAlbumCovers.maxByOrNull { it.width * it.height }
-                        ?: a.albumCoverThumbnail)?.file?.id,
+                    // the full-size cover inside the file; Telegram's pictures only if there's none
+                    coverLarge = CoverArt.idFor(
+                        a.audio.id,
+                        (a.externalAlbumCovers.maxByOrNull { it.width * it.height } ?: a.albumCoverThumbnail)?.file?.id,
+                    ),
                     mini = a.albumCoverMinithumbnail?.data,
                 )
             }
@@ -218,7 +221,7 @@ object Library {
                     duration = 0,
                     size = d.document.size.takeIf { it > 0 } ?: d.document.expectedSize,
                     coverSmall = d.thumbnail?.file?.id,
-                    coverLarge = d.thumbnail?.file?.id,
+                    coverLarge = CoverArt.idFor(d.document.id, d.thumbnail?.file?.id),
                     mini = d.minithumbnail?.data,
                 )
             }
