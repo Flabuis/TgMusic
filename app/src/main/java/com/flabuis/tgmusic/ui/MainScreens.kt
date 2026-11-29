@@ -1,8 +1,27 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
+@file:OptIn(
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalMaterial3Api::class,
+    ExperimentalSharedTransitionApi::class,
+    ExperimentalFoundationApi::class,
+)
 
 package com.flabuis.tgmusic.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.graphicsLayer
+import com.flabuis.tgmusic.data.BulkDownload
+import com.flabuis.tgmusic.data.HomeLayout
+import com.flabuis.tgmusic.data.HomeSort
+import sh.calvin.reorderable.rememberReorderableLazyGridState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -149,9 +168,11 @@ private sealed interface Screen {
 @Composable
 fun MainApp() {
     var stack by remember { mutableStateOf(listOf<Screen>(Screen.Home)) }
+    // which way we're going, so "back" animates in reverse
+    var forward by remember { mutableStateOf(true) }
     val current = stack.last()
-    val push: (Screen) -> Unit = { stack = stack + it }
-    val pop: () -> Unit = { if (stack.size > 1) stack = stack.dropLast(1) }
+    val push: (Screen) -> Unit = { forward = true; stack = stack + it }
+    val pop: () -> Unit = { if (stack.size > 1) { forward = false; stack = stack.dropLast(1) } }
     BackHandler(enabled = stack.size > 1) { pop() }
 
     LaunchedEffect(Unit) { Updater.checkInBackground() }
@@ -163,20 +184,17 @@ fun MainApp() {
     }
 
     Column(Modifier.fillMaxSize()) {
+        SharedTransitionLayout(Modifier.weight(1f)) {
         AnimatedContent(
             targetState = current,
-            transitionSpec = {
-                if (targetState == Screen.NowPlaying || targetState == Screen.Lyrics) {
-                    (slideInVertically { it / 3 } + fadeIn()) togetherWith fadeOut()
-                } else if (initialState == Screen.NowPlaying || initialState == Screen.Lyrics) {
-                    fadeIn() togetherWith (slideOutVertically { it / 3 } + fadeOut())
-                } else {
-                    (slideInHorizontally { it / 5 } + fadeIn()) togetherWith fadeOut()
-                }
-            },
-            modifier = Modifier.weight(1f),
+            transitionSpec = { screenTransition(initialState, targetState, forward) },
+            modifier = Modifier.fillMaxSize(),
             label = "screen",
         ) { screen ->
+            CompositionLocalProvider(
+                LocalSharedScope provides this@SharedTransitionLayout,
+                LocalScreenScope provides this@AnimatedContent,
+            ) {
             when (screen) {
                 Screen.Home -> HomeScreen(
                     onOpen = { push(Screen.Playlist(it)) },
@@ -202,11 +220,45 @@ fun MainApp() {
                 )
                 is Screen.AnimeVideo -> AnimeVideoScreen(screen.title, screen.thumb, screen.card, screen.resume, onBack = pop)
             }
+            }
+        }
         }
         if (current != Screen.NowPlaying && current != Screen.Lyrics && current !is Screen.AnimeVideo) {
             MiniPlayer(onOpen = { push(Screen.NowPlaying) })
         }
 
+    }
+}
+
+private val screenSpring = spring<Float>(dampingRatio = 0.85f, stiffness = 380f)
+
+/**
+ * Screen-to-screen animations.
+ * Playlist open/close: the chat avatar flies into the header (shared element) while the
+ * home screen sinks back and the playlist rises out of it; closing plays it in reverse.
+ * Other screens slide sideways, and "back" slides the other way.
+ */
+private fun AnimatedContentTransitionScope<Screen>.screenTransition(
+    from: Screen,
+    to: Screen,
+    forward: Boolean,
+): ContentTransform {
+    val player = setOf(Screen.NowPlaying, Screen.Lyrics)
+    return when {
+        to in player -> (slideInVertically { it / 3 } + fadeIn()) togetherWith fadeOut()
+        from in player -> fadeIn() togetherWith (slideOutVertically { it / 3 } + fadeOut())
+        from == Screen.Home && to is Screen.Playlist ->
+            (fadeIn(tween(260, delayMillis = 60)) + scaleIn(screenSpring, initialScale = 0.92f)) togetherWith
+                (fadeOut(tween(180)) + scaleOut(screenSpring, targetScale = 1.06f))
+        from is Screen.Playlist && to == Screen.Home ->
+            (fadeIn(tween(260, delayMillis = 40)) + scaleIn(screenSpring, initialScale = 1.06f)) togetherWith
+                (fadeOut(tween(180)) + scaleOut(screenSpring, targetScale = 0.92f))
+        forward ->
+            (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { it / 4 } + fadeIn(tween(220))) togetherWith
+                (slideOutHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { -it / 8 } + fadeOut(tween(160)))
+        else ->
+            (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { -it / 8 } + fadeIn(tween(220))) togetherWith
+                (slideOutHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { it / 4 } + fadeOut(tween(160)))
     }
 }
 
@@ -225,15 +277,43 @@ private val avatarShapes = listOf(
 @Composable
 private fun avatarShape(index: Int): Shape = avatarShapes[Math.floorMod(index, avatarShapes.size)].toShape()
 
+/** Each chat keeps its own shape wherever it's shown, whatever the order. */
+@Composable
+private fun chatShape(chatId: Long): Shape = avatarShape(chatId.hashCode())
+
 // ---------- Home ----------
 
 @Composable
 private fun HomeScreen(onOpen: (Channel) -> Unit, onPick: () -> Unit, onSettings: () -> Unit) {
     val channels by Library.selected.collectAsState()
     LaunchedEffect(Unit) { Library.refreshTitles() }
-    val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
-    var shuffling by remember { mutableStateOf(false) }
+    var viewMenu by remember { mutableStateOf(false) }
+    val layout by Settings.homeLayout.collectAsState()
+    val sort by Settings.homeSort.collectAsState()
+    val savedOrder by Library.chatOrder.collectAsState()
+    val haptic = LocalHapticFeedback.current
+
+    // Order shown right now; changes live while a playlist is being dragged.
+    var order by remember(channels, sort, savedOrder) { mutableStateOf(Library.ordered(channels, sort, savedOrder)) }
+    var moved by remember { mutableStateOf(false) }
+    val onMove: (Any, Any) -> Unit = { fromKey, toKey ->
+        val from = order.indexOfFirst { it.id == fromKey }
+        val to = order.indexOfFirst { it.id == toKey }
+        if (from >= 0 && to >= 0) {
+            order = order.toMutableList().apply { add(to, removeAt(from)) }
+            moved = true
+            haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+        }
+    }
+    val onDragStopped: () -> Unit = {
+        if (moved) {
+            moved = false
+            // dragging means "my own order" from now on
+            Library.saveChatOrder(order.map { it.id })
+            if (sort != HomeSort.CUSTOM) Settings.setHomeSort(HomeSort.CUSTOM)
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         LargeFlexibleTopAppBar(
@@ -248,6 +328,14 @@ private fun HomeScreen(onOpen: (Channel) -> Unit, onPick: () -> Unit, onSettings
             },
             actions = {
                 BluetoothButton()
+                if (channels.isNotEmpty()) {
+                    Box {
+                        IconButton(onClick = { viewMenu = true }, shapes = IconButtonDefaults.shapes()) {
+                            Icon(if (layout == HomeLayout.GRID) AppIcons.GridView else AppIcons.ViewList, "Вид")
+                        }
+                        ViewMenu(expanded = viewMenu, layout = layout, sort = sort, onDismiss = { viewMenu = false })
+                    }
+                }
                 IconButton(onClick = onSettings, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.Default.Settings, "Настройки")
                 }
@@ -295,55 +383,223 @@ private fun HomeScreen(onOpen: (Channel) -> Unit, onPick: () -> Unit, onSettings
             return@Column
         }
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+        // Grid <-> list: a soft crossfade with a little zoom.
+        AnimatedContent(
+            targetState = layout,
+            transitionSpec = {
+                (fadeIn(tween(220, delayMillis = 60)) + scaleIn(screenSpring, initialScale = 0.96f)) togetherWith
+                    fadeOut(tween(150))
+            },
             modifier = Modifier.fillMaxSize(),
-        ) {
-            item(span = { GridItemSpan(2) }) { UpdateBanner() }
-            item(span = { GridItemSpan(2) }) {
-                Button(
-                    onClick = {
-                        shuffling = true
-                        scope.launch {
-                            try {
-                                val all = channels.flatMap { Library.loadTracks(it.id) }.distinctBy { it.fileId }
-                                if (all.isNotEmpty()) PlayerConnection.playQueue(all, all.indices.random(), shuffle = true)
-                            } catch (_: Exception) {
-                            } finally {
-                                shuffling = false
-                            }
-                        }
-                    },
-                    enabled = !shuffling,
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.fillMaxWidth().height(64.dp),
-                ) {
-                    if (shuffling) {
-                        LoadingIndicator(Modifier.size(32.dp), color = MaterialTheme.colorScheme.onPrimary)
-                    } else {
-                        Icon(AppIcons.Shuffle, null)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Перемешать всё", style = MaterialTheme.typography.titleMediumEmphasized)
-                    }
-                }
-            }
-            itemsIndexed(channels, key = { _, ch -> ch.id }) { index, ch ->
-                PlaylistCard(ch, avatarShape(index)) { onOpen(ch) }
+            label = "homeLayout",
+        ) { mode ->
+            when (mode) {
+                HomeLayout.GRID -> PlaylistGrid(channels, order, onOpen, onMove, onDragStopped)
+                HomeLayout.LIST -> PlaylistList(channels, order, onOpen, onMove, onDragStopped)
             }
         }
     }
 }
 
+/** "Вид" menu: big tiles or a list, and the order of playlists. */
 @Composable
-private fun PlaylistCard(ch: Channel, shape: Shape, onClick: () -> Unit) {
+private fun ViewMenu(expanded: Boolean, layout: HomeLayout, sort: HomeSort, onDismiss: () -> Unit) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        Text(
+            "Вид",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        HomeLayout.entries.forEach { l ->
+            DropdownMenuItem(
+                text = { Text(l.title) },
+                leadingIcon = { Icon(if (l == HomeLayout.GRID) AppIcons.GridView else AppIcons.ViewList, null) },
+                trailingIcon = { if (l == layout) Icon(AppIcons.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                onClick = { Settings.setHomeLayout(l); onDismiss() },
+            )
+        }
+        Text(
+            "Порядок",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        HomeSort.entries.forEach { s ->
+            DropdownMenuItem(
+                text = { Text(s.title) },
+                trailingIcon = { if (s == sort) Icon(AppIcons.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                onClick = { Settings.setHomeSort(s); onDismiss() },
+            )
+        }
+        Text(
+            "Зажми плейлист и перетащи,\nчтобы поменять порядок",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun ShuffleAllButton(channels: List<Channel>) {
+    val scope = rememberCoroutineScope()
+    var shuffling by remember { mutableStateOf(false) }
+    Button(
+        onClick = {
+            shuffling = true
+            scope.launch {
+                try {
+                    val all = channels.flatMap { Library.loadTracks(it.id) }.distinctBy { it.fileId }
+                    if (all.isNotEmpty()) PlayerConnection.playQueue(all, all.indices.random(), shuffle = true)
+                } catch (_: Exception) {
+                } finally {
+                    shuffling = false
+                }
+            }
+        },
+        enabled = !shuffling,
+        shapes = ButtonDefaults.shapes(),
+        modifier = Modifier.fillMaxWidth().height(64.dp),
+    ) {
+        if (shuffling) {
+            LoadingIndicator(Modifier.size(32.dp), color = MaterialTheme.colorScheme.onPrimary)
+        } else {
+            Icon(AppIcons.Shuffle, null)
+            Spacer(Modifier.width(10.dp))
+            Text("Перемешать всё", style = MaterialTheme.typography.titleMediumEmphasized)
+        }
+    }
+}
+
+/** Big tiles, two per row (the original look). */
+@Composable
+private fun PlaylistGrid(
+    channels: List<Channel>,
+    order: List<Channel>,
+    onOpen: (Channel) -> Unit,
+    onMove: (Any, Any) -> Unit,
+    onDragStopped: () -> Unit,
+) {
+    val gridState = rememberLazyGridState()
+    val reorder = rememberReorderableLazyGridState(gridState) { from, to -> onMove(from.key, to.key) }
+    val haptic = LocalHapticFeedback.current
+    LazyVerticalGrid(
+        state = gridState,
+        columns = GridCells.Fixed(2),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item(key = "update", span = { GridItemSpan(2) }) { UpdateBanner() }
+        item(key = "shuffle", span = { GridItemSpan(2) }) { ShuffleAllButton(channels) }
+        items(order.size, key = { order[it].id }) { i ->
+            val ch = order[i]
+            ReorderableItem(reorder, key = ch.id) { dragging ->
+                val scale by animateFloatAsState(if (dragging) 1.06f else 1f, spring(dampingRatio = 0.5f), label = "tileDrag")
+                Box(Modifier.scale(scale)) {
+                    PlaylistCard(
+                        ch,
+                        chatShape(ch.id),
+                        dragHandle = Modifier.longPressDraggableHandle(
+                            onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                            onDragStopped = { onDragStopped() },
+                        ),
+                    ) { onOpen(ch) }
+                }
+            }
+        }
+    }
+}
+
+/** Compact list: small avatar, name and track count on one line. */
+@Composable
+private fun PlaylistList(
+    channels: List<Channel>,
+    order: List<Channel>,
+    onOpen: (Channel) -> Unit,
+    onMove: (Any, Any) -> Unit,
+    onDragStopped: () -> Unit,
+) {
+    val listState = rememberLazyListState()
+    val reorder = rememberReorderableLazyListState(listState) { from, to -> onMove(from.key, to.key) }
+    val haptic = LocalHapticFeedback.current
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item(key = "update") { UpdateBanner() }
+        item(key = "shuffle") {
+            Box(Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) { ShuffleAllButton(channels) }
+        }
+        items(order, key = { it.id }) { ch ->
+            ReorderableItem(reorder, key = ch.id) { dragging ->
+                val elevation by animateDpAsState(if (dragging) 10.dp else 0.dp, label = "rowDrag")
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    shadowElevation = elevation,
+                    color = if (dragging) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                            .combinedClickable(onClick = { onOpen(ch) }, onLongClick = {})
+                            .longPressDraggableHandle(
+                                onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                onDragStopped = { onDragStopped() },
+                            )
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ChatAvatar(ch, Modifier.sharedFlight(chatAvatarKey(ch.id)).size(56.dp), chatShape(ch.id))
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                ch.title,
+                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                playlistSubtitle(ch),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        // the handle drags right away; the rest of the row needs a long press
+                        Icon(
+                            AppIcons.DragHandle, "Перетащить",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(40.dp).padding(8.dp).draggableHandle(
+                                onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                onDragStopped = { onDragStopped() },
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun playlistSubtitle(ch: Channel): String {
+    val count = Library.cachedTracks(ch.id)?.size
+    return if (count != null) "$count ${tracksWord(count)}" else if (ch.isGroup) "Группа" else "Канал"
+}
+
+@Composable
+private fun PlaylistCard(ch: Channel, shape: Shape, dragHandle: Modifier = Modifier, onClick: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable(onClick = onClick).padding(4.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            // long press is not a tap, so letting go after a drag doesn't open the playlist
+            .combinedClickable(onClick = onClick, onLongClick = {})
+            .then(dragHandle)
+            .padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ChatAvatar(ch, Modifier.fillMaxWidth().aspectRatio(1f), shape)
+        ChatAvatar(ch, Modifier.sharedFlight(chatAvatarKey(ch.id)).fillMaxWidth().aspectRatio(1f), shape)
         Spacer(Modifier.height(10.dp))
         Text(
             ch.title,
@@ -351,9 +607,8 @@ private fun PlaylistCard(ch: Channel, shape: Shape, onClick: () -> Unit) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        val count = Library.cachedTracks(ch.id)?.size
         Text(
-            if (count != null) "$count ${tracksWord(count)}" else if (ch.isGroup) "Группа" else "Канал",
+            playlistSubtitle(ch),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -548,7 +803,7 @@ private fun PlaylistScreen(channel: Channel, onBack: () -> Unit, onAdd: () -> Un
             all.isEmpty() && !loading -> MessageScreen("Здесь нет аудио")
             else -> LazyColumn(state = listState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
                 item(key = "header") {
-                    PlaylistHeader(channel, shown, loading)
+                    PlaylistHeader(channel, shown, all, loading)
                 }
                 if (searching) {
                     item(key = "search") {
@@ -669,9 +924,9 @@ private fun <S> AnimatedContentTransitionScope<S>.trackChange(): ContentTransfor
 }
 
 @Composable
-private fun PlaylistHeader(channel: Channel, shown: List<Track>, loading: Boolean) {
+private fun PlaylistHeader(channel: Channel, shown: List<Track>, all: List<Track>, loading: Boolean) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        ChatAvatar(channel, Modifier.size(168.dp), MaterialShapes.Cookie12Sided.toShape())
+        ChatAvatar(channel, Modifier.sharedFlight(chatAvatarKey(channel.id)).size(168.dp), chatShape(channel.id))
         Spacer(Modifier.height(16.dp))
         Text(
             channel.title,
@@ -712,7 +967,91 @@ private fun PlaylistHeader(channel: Channel, shown: List<Track>, loading: Boolea
                 Text("Случайно", style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 1)
             }
         }
+        if (!loading && all.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            DownloadAllCard(channel, all)
+        }
         Spacer(Modifier.height(12.dp))
+    }
+}
+
+/** "Скачать всё": every track of the playlist plus its lyrics, for listening offline. */
+@Composable
+private fun DownloadAllCard(channel: Channel, tracks: List<Track>) {
+    val jobs by BulkDownload.progress.collectAsState()
+    val job = jobs[channel.id]
+    val done by Downloads.done.collectAsState()
+    LaunchedEffect(tracks) { tracks.forEach { Downloads.check(it.fileId) } }
+    val total = tracks.size
+    val saved = maxOf(tracks.count { it.fileId in done }, job?.downloaded ?: 0)
+    val running = job?.running == true
+
+    val title: String
+    val subtitle: String
+    when {
+        running -> {
+            title = "Скачиваю: $saved из $total"
+            subtitle = "Тексты: ${job!!.lyricsChecked} из $total, нашлось ${job.lyricsFound} · нажми, чтобы остановить"
+        }
+        job != null -> {
+            title = if (saved >= total) "Всё скачано" else "Скачано $saved из $total"
+            subtitle = "Тексты нашлись для ${job.lyricsFound} ${tracksWord(job.lyricsFound)} — работают без интернета"
+        }
+        saved >= total -> {
+            title = "Все треки уже на телефоне"
+            subtitle = "Нажми, чтобы скачать ещё и тексты песен"
+        }
+        else -> {
+            title = "Скачать всё"
+            subtitle = if (saved > 0) "$saved из $total уже на телефоне · тексты песен тоже скачаются"
+                       else "$total ${tracksWord(total)} и их тексты — чтобы слушать без интернета"
+        }
+    }
+    val progress by animateFloatAsState(
+        if (job == null || total == 0) 0f else (saved + job.lyricsChecked).toFloat() / (total * 2),
+        spring(dampingRatio = 1f, stiffness = 120f),
+        label = "bulkProgress",
+    )
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            Modifier.clickable {
+                if (running) BulkDownload.cancel(channel.id, tracks) else BulkDownload.start(channel.id, tracks)
+            }.padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(44.dp).clip(MaterialShapes.Cookie6Sided.toShape())
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (running) {
+                        LoadingIndicator(Modifier.size(32.dp), color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    } else {
+                        Icon(
+                            if (saved >= total) AppIcons.Saved else AppIcons.Download, null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleSmallEmphasized)
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (running) Icon(AppIcons.Close, "Остановить", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            AnimatedVisibility(visible = running, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                LinearWavyProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                )
+            }
+        }
     }
 }
 
@@ -1222,15 +1561,23 @@ private fun plural(n: Int, one: String, few: String, many: String): String {
 fun AppLiveBackground() {
     val player by PlayerConnection.state.collectAsState()
     val live by Settings.liveBackground.collectAsState()
-    if (!live || !player.hasMedia) return
+    // Fades in slowly when music starts (and out when it stops) instead of popping up.
+    val shown by animateFloatAsState(
+        if (live && player.hasMedia) 1f else 0f,
+        tween(if (live && player.hasMedia) 1600 else 700, easing = FastOutSlowInEasing),
+        label = "liveFade",
+    )
+    if (shown <= 0.001f) return
     val palette = rememberCoverPalette(
         player.coverLarge ?: player.coverSmall,
         listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary),
     )
-    LiveBackground(
-        colors = palette,
-        base = MaterialTheme.colorScheme.background,
-        intensity = 0.5f,
-        playing = player.isPlaying,
-    )
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown }) {
+        LiveBackground(
+            colors = palette,
+            base = MaterialTheme.colorScheme.background,
+            intensity = 0.5f,
+            playing = player.isPlaying,
+        )
+    }
 }

@@ -50,6 +50,27 @@ object Library {
             val id = parts.getOrNull(0)?.toLongOrNull() ?: return@mapNotNull null
             Channel(id, parts.getOrNull(2) ?: "", parts.getOrNull(1) == "1")
         }.sortedBy { it.title.lowercase() }
+        _chatOrder.value = prefs.getString("chat_order", null)
+            ?.split(',')?.mapNotNull { it.toLongOrNull() }.orEmpty()
+    }
+
+    // ----- order of playlists on the home screen -----
+
+    private val _chatOrder = MutableStateFlow<List<Long>>(emptyList())
+    /** Playlist order the user dragged into place (chat ids). */
+    val chatOrder: StateFlow<List<Long>> = _chatOrder
+
+    fun saveChatOrder(ids: List<Long>) {
+        _chatOrder.value = ids
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("chat_order", ids.joinToString(",")).apply()
+    }
+
+    /** Playlists in the chosen order. Chats added later (not in the saved order) go to the end. */
+    fun ordered(channels: List<Channel>, sort: HomeSort, saved: List<Long>): List<Channel> {
+        if (sort == HomeSort.TITLE || saved.isEmpty()) return channels
+        val pos = saved.withIndex().associate { it.value to it.index }
+        return channels.sortedWith(compareBy({ pos[it.id] ?: Int.MAX_VALUE }, { it.title.lowercase() }))
     }
 
     fun setSelected(channels: List<Channel>) {

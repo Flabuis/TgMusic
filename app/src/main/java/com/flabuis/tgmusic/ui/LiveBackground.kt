@@ -1,5 +1,7 @@
 package com.flabuis.tgmusic.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -62,12 +64,17 @@ object LiveClock {
 fun DriveLiveClock(playing: Boolean) {
     LaunchedEffect(playing) {
         var last = 0L
+        // Warm-up after pressing play: the beat reaction grows over ~1.5 s instead of
+        // kicking in at full strength on the very first frame.
+        var warm = 0f
         while (true) {
             withFrameNanos { now ->
                 val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
                 last = now
-                val targetBass = if (playing) BassMeter.bass else 0f
-                val targetEnergy = if (playing) BassMeter.energy else 0f
+                if (playing) warm = (warm + dt / 1.5f).coerceAtMost(1f)
+                val ease = warm * warm * (3f - 2f * warm) // smoothstep
+                val targetBass = if (playing) BassMeter.bass * ease else 0f
+                val targetEnergy = if (playing) BassMeter.energy * ease else 0f
                 with(LiveClock) {
                     // fast attack, slower release: looks like it breathes with the kick
                     bass += (targetBass - bass) * (if (targetBass > bass) 0.45f else 0.08f)
@@ -104,7 +111,11 @@ fun LiveBackground(
     val energy = LiveClock.energy
     val mood = LiveClock.mood
 
-    val palette = if (colors.isEmpty()) listOf(Color(0xFF4C2C8F), Color(0xFF1E3A8A)) else colors
+    val target = if (colors.isEmpty()) listOf(Color(0xFF4C2C8F), Color(0xFF1E3A8A)) else colors
+    // New cover = colors flow into the new ones instead of switching in one frame.
+    val palette = target.mapIndexed { i, c ->
+        animateColorAsState(c, tween(1200), label = "liveColor$i").value
+    }
     val style by Settings.liveStyle.collectAsState()
     if (style == LiveStyle.FLOW) {
         FlowBackground(palette, modifier, intensity * userBrightness, time, LiveClock.kick, bass, mood)

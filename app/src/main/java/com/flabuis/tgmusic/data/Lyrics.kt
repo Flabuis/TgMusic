@@ -70,6 +70,21 @@ object Lyrics {
     fun stateFor(all: TrackLyrics, mediaId: String?): LyricsState =
         if (mediaId != null && all.mediaId == mediaId) all.state else LyricsState.Loading
 
+    /**
+     * Looks up and caches lyrics for a track that isn't playing yet (for offline use).
+     * True if lyrics were found.
+     */
+    suspend fun prefetch(title: String, artist: String, durationMs: Long): Boolean {
+        if (!::cacheDir.isInitialized || title.isBlank()) return false
+        return withContext(Dispatchers.IO) {
+            try {
+                load(title, artist, durationMs) is LyricsState.Ready
+            } catch (e: Exception) {
+                false
+            }
+        }
+    }
+
     private fun load(rawTitle: String, rawArtist: String, durationMs: Long): LyricsState {
         val title = clean(rawTitle)
         val artist = rawArtist.takeUnless { it == "Неизвестен" }?.let { clean(it) }.orEmpty()

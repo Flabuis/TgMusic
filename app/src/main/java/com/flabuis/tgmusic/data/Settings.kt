@@ -21,8 +21,28 @@ enum class LiveStyle(val title: String, val hint: String) {
     FLOW("Заливка", "Весь фон в цветах обложки, они перетекают и перемешиваются под бит"),
 }
 
+/** How playlists look on the home screen. */
+enum class HomeLayout(val title: String) {
+    GRID("Большие плитки"),
+    LIST("Список"),
+}
+
+/** In what order playlists go on the home screen. */
+enum class HomeSort(val title: String) {
+    TITLE("По названию"),
+    CUSTOM("Свой порядок"),
+}
+
 object Settings {
     private lateinit var ctx: Context
+
+    private val _homeLayout = MutableStateFlow(HomeLayout.GRID)
+    val homeLayout: StateFlow<HomeLayout> = _homeLayout
+    fun setHomeLayout(v: HomeLayout) { _homeLayout.value = v; prefs().edit().putString("home_layout", v.name).apply() }
+
+    private val _homeSort = MutableStateFlow(HomeSort.TITLE)
+    val homeSort: StateFlow<HomeSort> = _homeSort
+    fun setHomeSort(v: HomeSort) { _homeSort.value = v; prefs().edit().putString("home_sort", v.name).apply() }
     private val _theme = MutableStateFlow(AppTheme.SYSTEM)
     val theme: StateFlow<AppTheme> = _theme
 
@@ -74,6 +94,10 @@ object Settings {
     fun init(context: Context) {
         ctx = context.applicationContext
         _bassVibration.value = prefs().getBoolean("bass_vibration", false)
+        val layout = prefs().getString("home_layout", null)
+        _homeLayout.value = HomeLayout.entries.firstOrNull { it.name == layout } ?: HomeLayout.GRID
+        val sort = prefs().getString("home_sort", null)
+        _homeSort.value = HomeSort.entries.firstOrNull { it.name == sort } ?: HomeSort.TITLE
         _liveBrightness.value = prefs().getFloat("live_brightness", 1f)
         _idleBrightness.value = prefs().getFloat("idle_brightness", 1f)
         _lyricsColor.value = prefs().getInt("lyrics_color", 0xFFFFFFFF.toInt())
