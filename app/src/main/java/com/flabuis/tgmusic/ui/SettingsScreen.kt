@@ -58,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.flabuis.tgmusic.data.AppTheme
 import com.flabuis.tgmusic.data.Downloads
+import com.flabuis.tgmusic.data.LiveStyle
 import com.flabuis.tgmusic.data.Settings
 import com.flabuis.tgmusic.data.UpdateState
 import com.flabuis.tgmusic.data.Updater
@@ -149,6 +150,22 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit) {
                     Switch(checked = live, onCheckedChange = { Settings.setLiveBackground(it) })
                 }
                 if (live) {
+                    val style by Settings.liveStyle.collectAsState()
+                    LiveStyle.entries.forEach { st ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { Settings.setLiveStyle(st) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = style == st, onClick = { Settings.setLiveStyle(st) })
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(st.title, style = MaterialTheme.typography.bodyLarge)
+                                Text(st.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                     val bright by Settings.liveBrightness.collectAsState()
                     val idleBright by Settings.idleBrightness.collectAsState()
                     LabeledSlider("Яркость в приложении", bright, Settings::setLiveBrightness)

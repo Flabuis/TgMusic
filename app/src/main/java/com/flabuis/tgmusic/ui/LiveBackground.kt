@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import com.flabuis.tgmusic.data.LiveStyle
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 import com.flabuis.tgmusic.player.BassMeter
@@ -51,6 +53,8 @@ object LiveClock {
     var bass by mutableFloatStateOf(0f)
     var energy by mutableFloatStateOf(0f)
     var mood by mutableFloatStateOf(0.4f)
+    /** Jumps forward on every bass hit: used to stir the colors in the "Заливка" style. */
+    var kick by mutableFloatStateOf(0f)
 }
 
 /** Runs the live background clock. Call exactly once, at the app root. */
@@ -71,6 +75,7 @@ fun DriveLiveClock(playing: Boolean) {
                     mood += (BassMeter.mood - mood) * 0.02f
                     // calm songs drift slowly, energetic ones swirl
                     time += dt * (0.12f + mood * 0.5f + energy * 0.15f)
+                    kick += dt * bass * 2.2f
                 }
             }
         }
@@ -100,6 +105,11 @@ fun LiveBackground(
     val mood = LiveClock.mood
 
     val palette = if (colors.isEmpty()) listOf(Color(0xFF4C2C8F), Color(0xFF1E3A8A)) else colors
+    val style by Settings.liveStyle.collectAsState()
+    if (style == LiveStyle.FLOW) {
+        FlowBackground(palette, modifier, intensity * userBrightness, time, LiveClock.kick, bass, mood)
+        return
+    }
     Canvas(modifier.fillMaxSize()) {
         drawRect(base)
         val w = size.width
@@ -125,5 +135,61 @@ fun LiveBackground(
                 center = center,
             )
         }
+    }
+}
+
+/**
+ * "Заливка": the whole screen is painted in the cover's colors. Big color clouds overlap and
+ * flow into each other; every bass hit gives them a shove, so they swirl and mix on the beat.
+ */
+@Composable
+private fun FlowBackground(
+    palette: List<Color>,
+    modifier: Modifier,
+    strength: Float,
+    time: Float,
+    kick: Float,
+    bass: Float,
+    mood: Float,
+) {
+    // at least 5 clouds, so the screen is always covered
+    val clouds = List(maxOf(5, palette.size)) { palette[it % palette.size] }
+    val darkest = palette.minBy { it.luminance() }
+    Canvas(modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val maxSide = maxOf(w, h)
+        // the floor is the darkest cover color, not black: no empty spots anywhere
+        drawRect(lerp(darkest, Color.Black, 0.55f))
+        val alpha = (0.8f * strength).coerceIn(0f, 1f)
+        clouds.forEachIndexed { i, c ->
+            val phase = i * 2.4f
+            // slow drift plus a push on every beat
+            val t = time * 0.8f + kick * (0.6f + i * 0.15f)
+            val center = Offset(
+                w * (0.5f + 0.55f * sin(t * (0.6f + i * 0.17f) + phase)),
+                h * (0.5f + 0.5f * cos(t * (0.45f + i * 0.21f) + phase * 1.7f)),
+            )
+            val tinted = lerp(c, Color(0xFFFF5A36), (mood - 0.55f).coerceIn(0f, 0.25f))
+            val radius = maxSide * (0.6f + 0.06f * (i % 3)) * (1f + bass * 0.22f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to tinted.copy(alpha = alpha),
+                    0.55f to tinted.copy(alpha = alpha * 0.55f),
+                    1f to Color.Transparent,
+                    center = center,
+                    radius = radius,
+                ),
+                radius = radius,
+                center = center,
+            )
+        }
+        // a quick flash of the brightest color on strong hits
+        if (bass > 0.5f) {
+            val brightest = palette.maxBy { it.luminance() }
+            drawRect(brightest.copy(alpha = ((bass - 0.5f) * 0.25f * strength).coerceIn(0f, 0.15f)))
+        }
+        // darker at the bottom, so the title and buttons stay readable
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f)), startY = h * 0.35f))
     }
 }

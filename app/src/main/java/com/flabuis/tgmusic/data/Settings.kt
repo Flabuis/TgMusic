@@ -15,6 +15,12 @@ enum class AppTheme(val title: String) {
     AMOLED("Очень тёмная (AMOLED)"),
 }
 
+/** Look of the live background. */
+enum class LiveStyle(val title: String, val hint: String) {
+    GLOW("Свечение", "Цветные пятна плавают по тёмному фону"),
+    FLOW("Заливка", "Весь фон в цветах обложки, они перетекают и перемешиваются под бит"),
+}
+
 object Settings {
     private lateinit var ctx: Context
     private val _theme = MutableStateFlow(AppTheme.SYSTEM)
@@ -27,6 +33,14 @@ object Settings {
     fun setLiveBackground(on: Boolean) {
         _liveBackground.value = on
         prefs().edit().putBoolean("live_bg", on).apply()
+    }
+
+    private val _liveStyle = MutableStateFlow(LiveStyle.GLOW)
+    val liveStyle: StateFlow<LiveStyle> = _liveStyle
+
+    fun setLiveStyle(style: LiveStyle) {
+        _liveStyle.value = style
+        prefs().edit().putString("live_style", style.name).apply()
     }
 
     private val _crossfadeSec = MutableStateFlow(6)
@@ -65,6 +79,8 @@ object Settings {
         _lyricsColor.value = prefs().getInt("lyrics_color", 0xFFFFFFFF.toInt())
         _crossfadeSec.value = prefs().getInt("crossfade", 6)
         _liveBackground.value = prefs().getBoolean("live_bg", true)
+        val style = prefs().getString("live_style", null)
+        _liveStyle.value = LiveStyle.entries.firstOrNull { it.name == style } ?: LiveStyle.GLOW
         val saved = prefs().getString("theme", null)
         _theme.value = AppTheme.entries.firstOrNull { it.name == saved } ?: AppTheme.SYSTEM
     }
