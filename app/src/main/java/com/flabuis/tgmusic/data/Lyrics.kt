@@ -71,11 +71,27 @@ object Lyrics {
         }
     }
 
-    private fun userFile(mediaId: String) =
-        File(userDir, mediaId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".lrc")
+    /**
+     * mediaId is "chat_message_file", but TDLib hands out new file ids every launch.
+     * Only chat + message are stable, so the file is keyed by those.
+     */
+    private fun userKey(mediaId: String): String {
+        val parts = mediaId.split('_')
+        val stable = if (parts.size >= 3) parts.dropLast(1).joinToString("_") else mediaId
+        return stable.replace(Regex("[^A-Za-z0-9_-]"), "_")
+    }
+
+    private fun userFile(mediaId: String) = File(userDir, userKey(mediaId) + ".lrc")
 
     private fun loadCustom(mediaId: String): LyricsState? {
         val f = userFile(mediaId)
+        if (!f.exists()) {
+            // Saved by 1.0.82 under the old key (with the file id): move it over.
+            val old = userDir.listFiles()?.firstOrNull {
+                it.name.startsWith(userKey(mediaId) + "_") && it.name.endsWith(".lrc")
+            } ?: return null
+            old.renameTo(f)
+        }
         if (!f.exists()) return null
         val lines = parseLrc(f.readText())
         return if (lines.isEmpty()) null else LyricsState.Ready(lines, null, custom = true)
