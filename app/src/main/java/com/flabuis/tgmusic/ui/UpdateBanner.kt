@@ -95,7 +95,7 @@ fun UpdateBanner() {
                         onClick = { scope.launch { Updater.download(context.applicationContext, st) } },
                         shapes = ButtonDefaults.shapes(),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
-                    ) { Text("Обновить · ${st.size / (1024 * 1024)} МБ") }
+                    ) { Text("Обновить · ${sizeText(st.downloadSize)}") }
                 }
                 is UpdateState.Downloading -> {
                     LinearWavyProgressIndicator(
@@ -120,4 +120,9 @@ fun UpdateBanner() {
             }
         }
     }
+}
+
+private fun sizeText(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb < 10) String.format(java.util.Locale.US, "%.1f МБ", mb) else "${mb.toInt()} МБ"
 }
