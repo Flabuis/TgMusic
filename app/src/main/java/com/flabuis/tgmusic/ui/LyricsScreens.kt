@@ -93,17 +93,44 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * Soft shadow for the line being sung, so it stands out over the glowing background.
- * Sized in dp so it looks the same on any screen density.
+ * "Radial shadow" like in Alight Motion: copies of the line in its own color, each a bit
+ * bigger and fainter, softly blurred together — light rays spreading out from the text.
+ * [strength] 0..1 fades the effect in and out. Only one line on screen uses it.
  */
 @Composable
-private fun lineShadow(alpha: Float): androidx.compose.ui.graphics.Shadow {
-    val d = androidx.compose.ui.platform.LocalDensity.current.density
-    return androidx.compose.ui.graphics.Shadow(
-        color = Color.Black.copy(alpha = alpha),
-        offset = androidx.compose.ui.geometry.Offset(0f, 2f * d),
-        blurRadius = 10f * d,
-    )
+private fun RadialGlowText(
+    text: String,
+    color: Color,
+    style: androidx.compose.ui.text.TextStyle,
+    strength: Float,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null,
+) {
+    // Outer box takes the caller's layout; inner one hugs the text, so rays spread from its center.
+    Box(modifier) { Box {
+        if (strength > 0.01f) {
+            Box(Modifier.matchParentSize().blur(4.dp, BlurredEdgeTreatment.Unbounded)) {
+                val copies = 7
+                for (i in copies downTo 1) {
+                    val k = i / copies.toFloat()
+                    Text(
+                        text,
+                        color = color,
+                        style = style,
+                        fontWeight = fontWeight,
+                        modifier = Modifier.matchParentSize().graphicsLayer {
+                            val sc = 1f + 0.16f * k
+                            scaleX = sc
+                            scaleY = sc
+                            // nearer copies brighter, far ones fade out
+                            alpha = strength * 0.32f * (1f - k * 0.85f)
+                        },
+                    )
+                }
+            }
+        }
+        Text(text, color = color, style = style, fontWeight = fontWeight)
+    } }
 }
 
 /** Index of the line being sung right now (-1 before the first line). */
@@ -309,15 +336,13 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
                 )
                 // Active line rises a little into place.
                 val lift by animateFloatAsState(if (isActive) 0f else 6f, spring(dampingRatio = 0.6f), label = "lineLift")
-                // Soft shadow under the sung line only, so it stays readable over the glowing background.
-                val shadowAlpha by animateFloatAsState(if (isActive && glow) 0.6f else 0f, tween(450), label = "lineShadow")
-                val baseStyle = MaterialTheme.typography.headlineSmallEmphasized
-                val shadow = lineShadow(shadowAlpha)
-                val style = if (shadowAlpha > 0.01f) baseStyle.copy(shadow = shadow) else baseStyle
-                Text(
+                // Radial glow on the sung line only, when the live background is on.
+                val glowStrength by animateFloatAsState(if (isActive && glow) 1f else 0f, tween(450), label = "lineGlow")
+                RadialGlowText(
                     line.text.ifBlank { "♪" },
                     color = color,
-                    style = style,
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    strength = glowStrength,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -475,12 +500,12 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
                     label = "idleLine",
                 ) { i ->
                     Column {
-                        // Same soft shadow as on the lyrics screen, only on the current line.
-                        val base = MaterialTheme.typography.displaySmallEmphasized
-                        Text(
+                        // Same radial glow as on the lyrics screen, only on the current line.
+                        RadialGlowText(
                             synced.getOrNull(i)?.text?.ifBlank { "♪" } ?: "♪",
                             color = idleText,
-                            style = if (live) base.copy(shadow = lineShadow(0.6f)) else base,
+                            style = MaterialTheme.typography.displaySmallEmphasized,
+                            strength = if (live) 1f else 0f,
                             fontWeight = FontWeight.Bold,
                         )
                         synced.getOrNull(i + 1)?.let {
