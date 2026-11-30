@@ -26,7 +26,7 @@ object Access {
      * Invite link of the access channel, made with "Request admin approval" turned on.
      * Empty = no check, everyone gets in.
      */
-    const val INVITE_LINK = ""
+    const val INVITE_LINK = "https://t.me/+T7OBXp_fkjQxN2Ji"
 
     private const val TAG = "Access"
     private const val PREFS = "access"
