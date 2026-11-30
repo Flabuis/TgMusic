@@ -77,22 +77,46 @@ jobs:
           "$BT/apksigner" rotate --out "$RUNNER_TEMP/lineage" \
             --old-signer $OLD --set-installed-data true --set-rollback false \
             --new-signer $NEW
-          APK=app/build/outputs/apk/release/app-release.apk
-          "$BT/apksigner" sign $OLD --next-signer $NEW \
-            --lineage "$RUNNER_TEMP/lineage" --rotation-min-sdk-version 28 "$APK"
-          "$BT/apksigner" verify --verbose --print-certs "$APK" | grep -E "Verified using|Signer|certificate SHA-256" | head -20
+          for APK in app/build/outputs/apk/release/*.apk; do
+            "$BT/apksigner" sign $OLD --next-signer $NEW \
+              --lineage "$RUNNER_TEMP/lineage" --rotation-min-sdk-version 28 "$APK"
+            echo "== $APK"
+            "$BT/apksigner" verify --verbose --print-certs "$APK" | grep -E "Verified using v[23] |V3.0 Signer: certificate DN"
+          done
           rm -f "$RUNNER_TEMP/release.p12"
 
+      # Release: one APK per processor, a universal one, and small patches from the
+      # previous release (the app downloads a patch instead of the whole APK when it can).
       - name: Publish release
         if: github.ref == 'refs/heads/main'
         run: |
+          shopt -s nullglob
           VERSION="1.0.${{ github.run_number }}"
-          APK="TgMusic-$VERSION.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$APK"
-          gh release create "v$VERSION" "$APK" -R "$GITHUB_REPOSITORY" \
+          OUT=app/build/outputs/apk/release
+          mkdir -p dist prev
+          name() { if [ "$2" = universal ]; then echo "TgMusic-$1.apk"; else echo "TgMusic-$1-$2.apk"; fi; }
+          for V in universal arm64-v8a armeabi-v7a; do
+            cp "$OUT/app-$V-release.apk" "dist/$(name "$VERSION" "$V")"
+          done
+          PREV=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName || true)
+          PV="${PREV#v}"
+          if [[ "$PREV" == v1.0.* ]]; then
+            pip install --quiet bsdiff4
+            for V in universal arm64-v8a armeabi-v7a; do
+              P=$(name "$PV" "$V")
+              gh release download "$PREV" -R "$GITHUB_REPOSITORY" -p "$P" -D prev || continue
+              python3 .github/scripts/mkpatch.py "prev/$P" "dist/$(name "$VERSION" "$V")" \
+                "dist/TgMusic-$PV-to-$VERSION-$V.patch"
+            done
+          fi
+          # Universal goes first: older app versions take the first .apk in the release.
+          gh release create "v$VERSION" "dist/TgMusic-$VERSION.apk" -R "$GITHUB_REPOSITORY" \
             --title "TgMusic $VERSION" \
             --notes "$(git log -1 --pretty=%B | grep -vE '^(Co-Authored-By|Claude-Session):' | sed '/^$/N;/^\n$/D')" \
             --latest
+          gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" \
+            "dist/TgMusic-$VERSION-arm64-v8a.apk" "dist/TgMusic-$VERSION-armeabi-v7a.apk" dist/*.patch
+          ls -la dist
 
       - uses: actions/upload-artifact@v4
         with:
