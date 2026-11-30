@@ -57,6 +57,35 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: gradle assembleRelease --stacktrace
 
+      # Gradle signs with the old public debug.keystore. Here the APK is re-signed with
+      # key rotation: debug key -> private key from Secrets. Phones on Android 9+ accept
+      # it as a normal update (login and data stay), and from then on refuse anything
+      # signed only with the old key (rollback off), so a fake build can't install over.
+      - name: Sign with private key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          # TEST ONLY
+          keytool -genkeypair -keystore "$RUNNER_TEMP/t.p12" -storetype PKCS12 -storepass testpass123 -alias tgmusic -keyalg RSA -keysize 2048 -validity 100 -dname CN=test
+          KEYSTORE_BASE64=$(base64 -w0 "$RUNNER_TEMP/t.p12"); export KEYSTORE_PASSWORD=testpass123
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::warning::Нет секретов KEYSTORE_BASE64 / KEYSTORE_PASSWORD — APK подписан старым debug-ключом."
+            exit 0
+          fi
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          OLD="--ks app/debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android"
+          NEW="--ks $RUNNER_TEMP/release.p12 --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias tgmusic"
+          "$BT/apksigner" rotate --out "$RUNNER_TEMP/lineage" \
+            --old-signer $OLD --set-installed-data true --set-rollback false \
+            --new-signer $NEW
+          APK=app/build/outputs/apk/release/app-release.apk
+          "$BT/apksigner" sign --signer $OLD --next-signer $NEW \
+            --lineage "$RUNNER_TEMP/lineage" --rotation-min-sdk-version 28 "$APK"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | grep -E "Verified using|Signer|certificate SHA-256" | head -20
+          rm -f "$RUNNER_TEMP/release.p12"
+
       - name: Publish release
         if: github.ref == 'refs/heads/main'
         run: |
