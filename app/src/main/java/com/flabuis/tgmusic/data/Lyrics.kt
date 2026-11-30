@@ -30,7 +30,7 @@ sealed interface LyricsState {
     data object Loading : LyricsState
     data object NotFound : LyricsState
     /** [synced] is null when only plain text exists. */
-    data class Ready(val synced: List<LyricLine>?, val plain: String?) : LyricsState
+    data class Ready(val synced: List<LyricLine>?, val plain: String?, val custom: Boolean = false) : LyricsState
 }
 
 /**
@@ -39,6 +39,9 @@ sealed interface LyricsState {
  */
 object Lyrics {
     private lateinit var cacheDir: File
+    /** Lyrics the user timed by hand, one .lrc per track. They win over LRCLIB. */
+    private lateinit var userDir: File
+    private lateinit var scope: CoroutineScope
     private val _state = MutableStateFlow(TrackLyrics(null, LyricsState.None))
     val state: StateFlow<TrackLyrics> = _state
 
@@ -46,6 +49,8 @@ object Lyrics {
 
     fun start(context: Context, scope: CoroutineScope) {
         cacheDir = File(context.filesDir, "lyrics").apply { mkdirs() }
+        userDir = File(context.filesDir, "lyrics_user").apply { mkdirs() }
+        this.scope = scope
         scope.launch {
             PlayerConnection.state
                 .map { Triple(it.mediaId, it.title, it.artist) }
@@ -57,13 +62,52 @@ object Lyrics {
                     }
                     _state.value = TrackLyrics(id, LyricsState.Loading)
                     val result = try {
-                        withContext(Dispatchers.IO) { load(title, artist, PlayerConnection.state.value.durationMs) }
+                        withContext(Dispatchers.IO) { loadCustom(id) ?: load(title, artist, PlayerConnection.state.value.durationMs) }
                     } catch (e: Exception) {
                         LyricsState.NotFound
                     }
                     _state.value = TrackLyrics(id, result)
                 }
         }
+    }
+
+    private fun userFile(mediaId: String) =
+        File(userDir, mediaId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".lrc")
+
+    private fun loadCustom(mediaId: String): LyricsState? {
+        val f = userFile(mediaId)
+        if (!f.exists()) return null
+        val lines = parseLrc(f.readText())
+        return if (lines.isEmpty()) null else LyricsState.Ready(lines, null, custom = true)
+    }
+
+    /** Saves hand-timed lyrics for a track and shows them right away if it's playing. */
+    fun saveCustom(mediaId: String, lines: List<LyricLine>) {
+        val sorted = lines.sortedBy { it.timeMs }
+        userFile(mediaId).writeText(sorted.joinToString("\n") { "[${lrcTime(it.timeMs)}]${it.text}" })
+        if (_state.value.mediaId == mediaId) _state.value = TrackLyrics(mediaId, LyricsState.Ready(sorted, null, custom = true))
+    }
+
+    /** Removes hand-timed lyrics; the track goes back to whatever LRCLIB has. */
+    fun deleteCustom(mediaId: String) {
+        userFile(mediaId).delete()
+        if (_state.value.mediaId != mediaId) return
+        val s = PlayerConnection.state.value
+        _state.value = TrackLyrics(mediaId, LyricsState.Loading)
+        scope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) { load(s.title, s.artist, s.durationMs) }
+            } catch (e: Exception) {
+                LyricsState.NotFound
+            }
+            if (_state.value.mediaId == mediaId) _state.value = TrackLyrics(mediaId, result)
+        }
+    }
+
+    /** 83450 -> "01:23.45" */
+    fun lrcTime(ms: Long): String {
+        val cs = ms / 10
+        return "%02d:%02d.%02d".format(cs / 6000, cs / 100 % 60, cs % 100)
     }
 
     /** Lyrics for [mediaId] only; anything older counts as still loading. */

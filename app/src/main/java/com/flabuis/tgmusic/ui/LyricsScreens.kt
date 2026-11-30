@@ -131,6 +131,22 @@ fun LyricsScreen(onClose: () -> Unit) {
     val pos by rememberPosition()
     val bg = rememberCoverColor(s.coverLarge ?: s.coverSmall, MaterialTheme.colorScheme.primaryContainer)
 
+    // Own lyrics editor for this exact track; closes if the track changes under it.
+    var editingId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(s.mediaId) { if (editingId != null && editingId != s.mediaId) editingId = null }
+    val editId = editingId
+    if (editId != null) {
+        val ready = lyrics as? LyricsState.Ready
+        LyricsEditor(
+            mediaId = editId,
+            initialText = ready?.synced?.joinToString("\n") { it.text } ?: ready?.plain.orEmpty(),
+            initialTimes = ready?.synced?.map { it.timeMs },
+            hasCustom = ready?.custom == true,
+            onClose = { editingId = null },
+        )
+        return
+    }
+
     val live by Settings.liveBackground.collectAsState()
     val palette = rememberCoverPalette(s.coverLarge ?: s.coverSmall, listOf(bg))
     // Darker base so the glowing blobs stand out, like the player screen.
@@ -144,7 +160,13 @@ fun LyricsScreen(onClose: () -> Unit) {
                 Text(s.title, color = Color.White, style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(s.artist, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.width(48.dp))
+            if (s.mediaId != null && lyrics !is LyricsState.Loading) {
+                IconButton(onClick = { editingId = s.mediaId }, shapes = IconButtonDefaults.shapes()) {
+                    Icon(AppIcons.Edit, "Свой текст", tint = Color.White)
+                }
+            } else {
+                Spacer(Modifier.width(48.dp))
+            }
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -152,13 +174,32 @@ fun LyricsScreen(onClose: () -> Unit) {
                 LyricsState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     LoadingIndicator(Modifier.size(64.dp), color = Color.White)
                 }
-                LyricsState.NotFound, LyricsState.None -> Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                LyricsState.NotFound, LyricsState.None -> Column(
+                    Modifier.fillMaxSize().padding(32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Text(
                         "Текст для этого трека не нашёлся",
                         color = Color.White.copy(alpha = 0.8f),
                         style = MaterialTheme.typography.titleMediumEmphasized,
                         textAlign = TextAlign.Center,
                     )
+                    if (s.mediaId != null) {
+                        Spacer(Modifier.height(20.dp))
+                        androidx.compose.material3.Button(
+                            onClick = { editingId = s.mediaId },
+                            shapes = androidx.compose.material3.ButtonDefaults.shapes(),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color.Black,
+                            ),
+                        ) {
+                            Icon(AppIcons.Edit, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Сделать свой")
+                        }
+                    }
                 }
                 is LyricsState.Ready -> {
                     val synced = l.synced
