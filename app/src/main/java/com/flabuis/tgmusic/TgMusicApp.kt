@@ -2,6 +2,7 @@ package com.flabuis.tgmusic
 
 import android.app.Application
 import com.flabuis.tgmusic.anime.AnimeHistory
+import com.flabuis.tgmusic.data.Access
 import com.flabuis.tgmusic.data.CoverArt
 import com.flabuis.tgmusic.data.Downloads
 import com.flabuis.tgmusic.data.Equalizer
@@ -21,6 +22,7 @@ class TgMusicApp : Application() {
         Equalizer.init(this)
         AnimeHistory.init(this)
         Settings.init(this)
+        Access.init(this)
         Td.init(this)
         Downloads.observe(MainScope())
         Lyrics.start(this, MainScope())
