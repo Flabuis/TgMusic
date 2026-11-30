@@ -127,9 +127,17 @@ object Access {
         // Not in the channel: ask to join. With admin approval on, Telegram answers
         // INVITE_REQUEST_SENT, which means the request is waiting for the admin.
         return try {
-            val chat = Td.send(TdApi.JoinChatByInviteLink(INVITE_LINK))
-            onMember(chat.id)
-            State.Allowed
+            when (val r = Td.send(TdApi.JoinChatByInviteLink(INVITE_LINK))) {
+                is TdApi.ChatJoinResultSuccess -> {
+                    onMember(r.chatId)
+                    State.Allowed
+                }
+                is TdApi.ChatJoinResultDeclined -> State.Denied
+                else -> { // request sent, waiting for the admin
+                    prefs().edit().putBoolean("requested", true).apply()
+                    State.Pending
+                }
+            }
         } catch (e: TdException) {
             val s = fromError(e.error.message) ?: throw e
             if (s == State.Pending) prefs().edit().putBoolean("requested", true).apply()
