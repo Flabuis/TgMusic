@@ -59,7 +59,7 @@ jobs:
 
       # Gradle signs with the old public debug.keystore. Here the APK is re-signed with
       # key rotation: debug key -> private key from Secrets. Phones on Android 9+ accept
-      # it as a normal update (login and data stay), and from then on refuse anything
+      # it as a normal update (login, tracks and lyrics stay), and from then on refuse anything
       # signed only with the old key (rollback off), so a fake build can't install over.
       - name: Sign with private key
         env:
