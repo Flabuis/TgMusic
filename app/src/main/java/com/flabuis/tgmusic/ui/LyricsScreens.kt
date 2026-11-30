@@ -117,6 +117,8 @@ private fun RadialGlowText(
 ) {
     val layout = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
     val origin = remember { FloatArray(2) }
+    // Smoothed light: x, y (screen px) and shadow amount. NaN = not started yet.
+    val smooth = remember { floatArrayOf(Float.NaN, Float.NaN, 0f) }
     Box(modifier) {
         Text(
             text,
@@ -137,25 +139,42 @@ private fun RadialGlowText(
                     // Text center in screen pixels.
                     val cx = origin[0] + size.width / 2f
                     val cy = origin[1] + size.height / 2f
-                    // Pick the light that shines on us the most.
-                    var best = -1
-                    var bestLight = 0f
+                    // Blend all lights, the ones shining on us the most count the most
+                    // (squared weights), so the light glides between blobs instead of jumping.
+                    var wSum = 0f
+                    var lx = 0f
+                    var ly = 0f
+                    var strongest = 0f
                     for (i in 0 until LiveLights.count) {
                         val dx = cx - LiveLights.x[i]
                         val dy = cy - LiveLights.y[i]
                         val d = kotlin.math.sqrt(dx * dx + dy * dy)
                         val reach = (1f - d / LiveLights.radius[i]).coerceIn(0f, 1f)
                         val light = reach * LiveLights.power[i]
-                        if (light > bestLight) { bestLight = light; best = i }
+                        val w = light * light
+                        wSum += w
+                        lx += LiveLights.x[i] * w
+                        ly += LiveLights.y[i] * w
+                        if (light > strongest) strongest = light
                     }
-                    if (best < 0) return@drawBehind
-                    val amount = (bestLight * 1.6f).coerceAtMost(1f) * strength
-                    if (amount < 0.02f) return@drawBehind
+                    val targetAmount = if (wSum > 1e-5f) (strongest * 1.6f).coerceAtMost(1f) else 0f
+                    if (wSum > 1e-5f) {
+                        lx /= wSum
+                        ly /= wSum
+                        if (smooth[0].isNaN()) { smooth[0] = lx; smooth[1] = ly }
+                        // ~0.4 s to catch up with where the light moved
+                        smooth[0] += (lx - smooth[0]) * 0.06f
+                        smooth[1] += (ly - smooth[1]) * 0.06f
+                    }
+                    // Strength follows slowly too: no flicker on every kick.
+                    smooth[2] += (targetAmount - smooth[2]) * 0.05f
+                    val amount = smooth[2] * strength
+                    if (amount < 0.02f || smooth[0].isNaN()) return@drawBehind
                     // Light position in this text's own coordinates: scaling around it
                     // pushes copies away from the light, which is exactly a radial shadow.
                     val pivot = androidx.compose.ui.geometry.Offset(
-                        LiveLights.x[best] - origin[0],
-                        LiveLights.y[best] - origin[1],
+                        smooth[0] - origin[0],
+                        smooth[1] - origin[1],
                     )
                     val copies = 8
                     for (i in copies downTo 1) {
