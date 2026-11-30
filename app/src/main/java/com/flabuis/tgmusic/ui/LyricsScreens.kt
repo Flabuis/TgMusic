@@ -92,6 +92,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+/**
+ * Soft shadow for the line being sung, so it stands out over the glowing background.
+ * Sized in dp so it looks the same on any screen density.
+ */
+@Composable
+private fun lineShadow(alpha: Float): androidx.compose.ui.graphics.Shadow {
+    val d = androidx.compose.ui.platform.LocalDensity.current.density
+    return androidx.compose.ui.graphics.Shadow(
+        color = Color.Black.copy(alpha = alpha),
+        offset = androidx.compose.ui.geometry.Offset(0f, 2f * d),
+        blurRadius = 10f * d,
+    )
+}
+
 /** Index of the line being sung right now (-1 before the first line). */
 private fun activeLine(lines: List<LyricLine>, posMs: Long): Int =
     lines.indexOfLast { it.timeMs <= posMs + 250 }
@@ -296,15 +310,10 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
                 // Active line rises a little into place.
                 val lift by animateFloatAsState(if (isActive) 0f else 6f, spring(dampingRatio = 0.6f), label = "lineLift")
                 // Soft shadow under the sung line only, so it stays readable over the glowing background.
-                val shadowAlpha by animateFloatAsState(if (isActive && glow) 0.35f else 0f, tween(450), label = "lineShadow")
+                val shadowAlpha by animateFloatAsState(if (isActive && glow) 0.6f else 0f, tween(450), label = "lineShadow")
                 val baseStyle = MaterialTheme.typography.headlineSmallEmphasized
-                val style = if (shadowAlpha > 0.01f) baseStyle.copy(
-                    shadow = androidx.compose.ui.graphics.Shadow(
-                        color = Color.Black.copy(alpha = shadowAlpha),
-                        offset = androidx.compose.ui.geometry.Offset(0f, 3f),
-                        blurRadius = 14f,
-                    )
-                ) else baseStyle
+                val shadow = lineShadow(shadowAlpha)
+                val style = if (shadowAlpha > 0.01f) baseStyle.copy(shadow = shadow) else baseStyle
                 Text(
                     line.text.ifBlank { "♪" },
                     color = color,
@@ -471,13 +480,7 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
                         Text(
                             synced.getOrNull(i)?.text?.ifBlank { "♪" } ?: "♪",
                             color = idleText,
-                            style = if (live) base.copy(
-                                shadow = androidx.compose.ui.graphics.Shadow(
-                                    color = Color.Black.copy(alpha = 0.35f),
-                                    offset = androidx.compose.ui.geometry.Offset(0f, 3f),
-                                    blurRadius = 14f,
-                                )
-                            ) else base,
+                            style = if (live) base.copy(shadow = lineShadow(0.6f)) else base,
                             fontWeight = FontWeight.Bold,
                         )
                         synced.getOrNull(i + 1)?.let {
