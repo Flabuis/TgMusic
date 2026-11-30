@@ -117,6 +117,8 @@ import com.flabuis.tgmusic.anime.WatchEntry
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -1156,8 +1158,9 @@ internal fun rememberPosition(): State<Long> {
 private fun MiniPlayer(onOpen: () -> Unit) {
     val s by PlayerConnection.state.collectAsState()
     if (!s.hasMedia) return
-    val pos by rememberPosition()
-    val progress = if (s.durationMs > 0) (pos.toFloat() / s.durationMs).coerceIn(0f, 1f) else 0f
+    // Position is read only inside the progress lambda: the bar redraws, the mini player doesn't recompose.
+    val posState = rememberPosition()
+    val duration = s.durationMs
 
     Surface(
         shape = RoundedCornerShape(28.dp),
@@ -1198,7 +1201,7 @@ private fun MiniPlayer(onOpen: () -> Unit) {
             }
             Spacer(Modifier.height(6.dp))
             LinearWavyProgressIndicator(
-                progress = { progress },
+                progress = { if (duration > 0) (posState.value.toFloat() / duration).coerceIn(0f, 1f) else 0f },
                 amplitude = { if (s.isPlaying) 1f else 0f },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             )
@@ -1236,10 +1239,9 @@ private fun PlayPauseButton(isPlaying: Boolean, isBuffering: Boolean, size: Int)
 @Composable
 private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit) {
     val s by PlayerConnection.state.collectAsState()
-    val pos by rememberPosition()
-    var dragging by remember { mutableStateOf<Float?>(null) }
 
     LaunchedEffect(s.hasMedia) { if (!s.hasMedia) onClose() }
+    HideAppBackgroundWhileOpen(afterMs = 700)
 
     val coverScale by animateFloatAsState(
         if (s.isPlaying) 1f else 0.86f,
@@ -1323,24 +1325,7 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit) {
             }
             Spacer(Modifier.height(16.dp))
 
-            val duration = s.durationMs.coerceAtLeast(1)
-            val value = dragging ?: (pos.toFloat() / duration).coerceIn(0f, 1f)
-            WavySeekBar(
-                value = value,
-                playing = s.isPlaying,
-                enabled = s.durationMs > 0,
-                onDrag = { dragging = it },
-                onDragEnd = {
-                    dragging?.let { PlayerConnection.seekTo((it * duration).toLong()) }
-                    dragging = null
-                },
-            )
-            Row(Modifier.fillMaxWidth()) {
-                val shownPos = dragging?.let { (it * duration).toLong() } ?: pos
-                Text(formatTime(shownPos), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.weight(1f))
-                Text(formatTime(s.durationMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            SeekSection(durationMs = s.durationMs, isPlaying = s.isPlaying)
             Spacer(Modifier.height(16.dp))
             // Glass button group: prev / PLAY / next. They light up with the bass.
             val beat by rememberBeat(s.isPlaying)
@@ -1431,6 +1416,36 @@ private fun BigPlayButton(isPlaying: Boolean, isBuffering: Boolean, modifier: Mo
 }
 
 /** Wavy progress line with a thumb exactly at the playback position; tap or drag to seek. */
+/**
+ * Seek bar and times. The position changes every frame, so it is read only here:
+ * this small part recomposes, the rest of the player screen (cover, glass buttons) doesn't.
+ */
+@Composable
+private fun SeekSection(durationMs: Long, isPlaying: Boolean) {
+    val posState = rememberPosition()
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val duration = durationMs.coerceAtLeast(1)
+    val value = dragging ?: (posState.value.toFloat() / duration).coerceIn(0f, 1f)
+    WavySeekBar(
+        value = value,
+        playing = isPlaying,
+        enabled = durationMs > 0,
+        onDrag = { dragging = it },
+        onDragEnd = {
+            dragging?.let { PlayerConnection.seekTo((it * duration).toLong()) }
+            dragging = null
+        },
+    )
+    Row(Modifier.fillMaxWidth()) {
+        // Whole seconds only: the text changes once a second, not every frame.
+        val shownSec by remember { derivedStateOf { posState.value / 1000 } }
+        val shownPos = dragging?.let { (it * duration).toLong() } ?: (shownSec * 1000)
+        Text(formatTime(shownPos), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.weight(1f))
+        Text(formatTime(durationMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @Composable
 private fun WavySeekBar(
     value: Float,
@@ -1567,7 +1582,8 @@ fun AppLiveBackground() {
         tween(if (live && player.hasMedia) 1600 else 700, easing = FastOutSlowInEasing),
         label = "liveFade",
     )
-    if (shown <= 0.001f) return
+    // Player and lyrics paint their own full-screen background on top: don't draw this one under them.
+    if (shown <= 0.001f || IdleGuard.lyricsOpen || AppBackground.covered > 0) return
     val palette = rememberCoverPalette(
         player.coverLarge ?: player.coverSmall,
         listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary),
@@ -1579,5 +1595,27 @@ fun AppLiveBackground() {
             intensity = 0.5f,
             playing = player.isPlaying,
         )
+    }
+}
+
+/** How many open screens fully cover the app's live background (it isn't drawn while > 0). */
+object AppBackground {
+    var covered by mutableIntStateOf(0)
+}
+
+/**
+ * For screens with their own opaque full-screen background. Waits for the open animation
+ * first, so the screen underneath doesn't lose its background while it is still visible.
+ */
+@Composable
+fun HideAppBackgroundWhileOpen(afterMs: Long) {
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(afterMs)
+        AppBackground.covered++
+        try {
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            AppBackground.covered--
+        }
     }
 }

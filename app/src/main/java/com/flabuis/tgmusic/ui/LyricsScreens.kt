@@ -134,10 +134,13 @@ private fun RadialGlowText(
                     origin[0] = p.x; origin[1] = p.y
                 }
                 .drawBehind {
+                    // Only the sung line redraws every frame. Other lines must not even read
+                    // the clock, or all of them (blurred ones too) redraw 60-120 times a second.
+                    if (strength < 0.01f) return@drawBehind
                     // Reading the clock subscribes this draw to every frame.
                     LiveClock.time
                     val l = layout[0] ?: return@drawBehind
-                    if (strength < 0.01f || LiveLights.count == 0) return@drawBehind
+                    if (LiveLights.count == 0) return@drawBehind
                     // Text center in screen pixels.
                     val cx = origin[0] + size.width / 2f
                     val cy = origin[1] + size.height / 2f
