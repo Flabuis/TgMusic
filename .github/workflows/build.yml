@@ -81,7 +81,7 @@ jobs:
             --old-signer $OLD --set-installed-data true --set-rollback false \
             --new-signer $NEW
           APK=app/build/outputs/apk/release/app-release.apk
-          "$BT/apksigner" sign --signer $OLD --next-signer $NEW \
+          "$BT/apksigner" sign $OLD --next-signer $NEW \
             --lineage "$RUNNER_TEMP/lineage" --rotation-min-sdk-version 28 "$APK"
           "$BT/apksigner" verify --verbose --print-certs "$APK" | grep -E "Verified using|Signer|certificate SHA-256" | head -20
           rm -f "$RUNNER_TEMP/release.p12"
