@@ -82,6 +82,14 @@ object Settings {
     /** Color of lyrics text (ARGB). 0 = take it from the album cover. */
     val lyricsColor: StateFlow<Int> = _lyricsColor
 
+    /** Radial lyrics shadow: how long it stretches, and how far a light blob reaches the text. */
+    private val _shadowSize = MutableStateFlow(1f)
+    val shadowSize: StateFlow<Float> = _shadowSize
+    fun setShadowSize(v: Float) { _shadowSize.value = v; prefs().edit().putFloat("shadow_size", v).apply() }
+    private val _shadowReach = MutableStateFlow(1f)
+    val shadowReach: StateFlow<Float> = _shadowReach
+    fun setShadowReach(v: Float) { _shadowReach.value = v; prefs().edit().putFloat("shadow_reach", v).apply() }
+
     fun setLiveBrightness(v: Float) { _liveBrightness.value = v; prefs().edit().putFloat("live_brightness", v).apply() }
     fun setIdleBrightness(v: Float) { _idleBrightness.value = v; prefs().edit().putFloat("idle_brightness", v).apply() }
     fun setLyricsColor(argb: Int) { _lyricsColor.value = argb; prefs().edit().putInt("lyrics_color", argb).apply() }
@@ -99,6 +107,8 @@ object Settings {
         val sort = prefs().getString("home_sort", null)
         _homeSort.value = HomeSort.entries.firstOrNull { it.name == sort } ?: HomeSort.TITLE
         _liveBrightness.value = prefs().getFloat("live_brightness", 1f)
+        _shadowSize.value = prefs().getFloat("shadow_size", 1f)
+        _shadowReach.value = prefs().getFloat("shadow_reach", 1f)
         _idleBrightness.value = prefs().getFloat("idle_brightness", 1f)
         _lyricsColor.value = prefs().getInt("lyrics_color", 0xFFFFFFFF.toInt())
         _crossfadeSec.value = prefs().getInt("crossfade", 6)

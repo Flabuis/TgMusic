@@ -33,6 +33,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -87,8 +89,38 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
             IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад")
             }
-            Text("Настройки", style = MaterialTheme.typography.titleLargeEmphasized)
+            Text("Настройки", style = MaterialTheme.typography.titleLargeEmphasized, modifier = Modifier.weight(1f))
+            val update by Updater.state.collectAsState()
+            FilledTonalButton(
+                onClick = { scope.launch { Updater.check() } },
+                enabled = update != UpdateState.Checking && update !is UpdateState.Downloading,
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                modifier = Modifier.height(36.dp).padding(end = 8.dp),
+            ) {
+                Text(
+                    when (update) {
+                        UpdateState.Checking -> "Проверяю…"
+                        UpdateState.UpToDate -> "Последняя ✓"
+                        is UpdateState.Available -> "Есть обнова"
+                        else -> "Проверить обнову"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
         }
+        Text(
+            "Версия ${BuildConfig.VERSION_NAME}" + when (val u = Updater.state.collectAsState().value) {
+                is UpdateState.Available -> " · новая ${u.version} на главном экране"
+                is UpdateState.Downloading -> " · скачиваю ${u.version}… ${(u.progress * 100).toInt()}%"
+                is UpdateState.Ready -> " · ${u.version} скачана"
+                is UpdateState.Failed -> " · ${u.message}"
+                else -> ""
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
 
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             // Two tabs: looks & everything else
@@ -96,7 +128,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainer).padding(4.dp),
             ) {
-                listOf("Кастомизация", "Основные").forEachIndexed { i, label ->
+                listOf("Кастомизация", "Основные", "Бета").forEachIndexed { i, label ->
                     val selected = tab == i
                     val bg by animateColorAsState(
                         if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, label = "tabBg",
@@ -178,6 +210,56 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
 
             Spacer(Modifier.height(16.dp))
 
+            val lyricsColor by Settings.lyricsColor.collectAsState()
+            Section("Цвет текста песни") {
+                Text(
+                    "Текущая строка в тексте песни и в режиме ожидания",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    textColors.forEach { (argb, name) ->
+                        val selected = lyricsColor == argb
+                        val scale by animateFloatAsState(if (selected) 1.12f else 1f, spring(dampingRatio = 0.5f), label = "swatch")
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                Modifier.size(52.dp).scale(scale)
+                                    .clip(if (selected) MaterialShapes.Cookie9Sided.toShape() else CircleShape)
+                                    .background(
+                                        if (argb == 0) Brush.sweepGradient(listOf(Color(0xFFFF5A36), Color(0xFFFFD43B), Color(0xFF3BC9DB), Color(0xFFB197FC), Color(0xFFFF5A36)))
+                                        else Brush.linearGradient(listOf(Color(argb), Color(argb)))
+                                    )
+                                    .border(2.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, if (selected) MaterialShapes.Cookie9Sided.toShape() else CircleShape)
+                                    .clickable { Settings.setLyricsColor(argb) },
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(name, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            val shadowSize by Settings.shadowSize.collectAsState()
+            val shadowReach by Settings.shadowReach.collectAsState()
+            Section("Тень текста") {
+                Text(
+                    "Текущая строка отбрасывает тень от ближайшего пятна живого фона",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                LabeledSlider("Размер тени", shadowSize, Settings::setShadowSize, 0.3f..2.5f)
+                LabeledSlider("Дальность света", shadowReach, Settings::setShadowReach, 0.5f..2.5f)
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            } else if (tab == 1) {
             val eqOn by Equalizer.enabled.collectAsState()
             val eqPreset by Equalizer.preset.collectAsState()
             Section("Эквалайзер") {
@@ -217,69 +299,6 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
 
             Spacer(Modifier.height(16.dp))
 
-            val lyricsColor by Settings.lyricsColor.collectAsState()
-            Section("Цвет текста песни") {
-                Text(
-                    "Текущая строка в тексте песни и в режиме ожидания",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    textColors.forEach { (argb, name) ->
-                        val selected = lyricsColor == argb
-                        val scale by animateFloatAsState(if (selected) 1.12f else 1f, spring(dampingRatio = 0.5f), label = "swatch")
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                Modifier.size(52.dp).scale(scale)
-                                    .clip(if (selected) MaterialShapes.Cookie9Sided.toShape() else CircleShape)
-                                    .background(
-                                        if (argb == 0) Brush.sweepGradient(listOf(Color(0xFFFF5A36), Color(0xFFFFD43B), Color(0xFF3BC9DB), Color(0xFFB197FC), Color(0xFFFF5A36)))
-                                        else Brush.linearGradient(listOf(Color(argb), Color(argb)))
-                                    )
-                                    .border(2.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, if (selected) MaterialShapes.Cookie9Sided.toShape() else CircleShape)
-                                    .clickable { Settings.setLyricsColor(argb) },
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(name, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-            }
-
-            } else {
-            Section("Аниме") {
-                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Каталог и плеер аниме через бота @AniMetkai",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.tertiary) {
-                        Text(
-                            "BETA",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onTertiary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = onOpenAnime,
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(52.dp),
-                ) { Text("Открыть аниме") }
-                Spacer(Modifier.height(8.dp))
-            }
-
-            Spacer(Modifier.height(16.dp))
-
             val crossfade by Settings.crossfadeSec.collectAsState()
             Section("Кроссфейд") {
                 Text(
@@ -295,39 +314,6 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
                     steps = 11,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            val update by Updater.state.collectAsState()
-            Section("Обновления") {
-                Text(
-                    "Установлена версия ${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                Text(
-                    when (val u = update) {
-                        UpdateState.Checking -> "Проверяю…"
-                        UpdateState.UpToDate -> "Это последняя версия"
-                        is UpdateState.Available -> "Есть новая версия ${u.version}, она на главном экране"
-                        is UpdateState.Downloading -> "Скачиваю ${u.version}… ${(u.progress * 100).toInt()}%"
-                        is UpdateState.Ready -> "Версия ${u.version} скачана"
-                        is UpdateState.Failed -> u.message
-                        UpdateState.Idle -> "Приложение само проверяет GitHub при запуске"
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = { scope.launch { Updater.check() } },
-                    enabled = update != UpdateState.Checking && update !is UpdateState.Downloading,
-                    shapes = ButtonDefaults.shapes(),
-                    colors = ButtonDefaults.filledTonalButtonColors(),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(52.dp),
-                ) { Text("Проверить обновления") }
-                Spacer(Modifier.height(12.dp))
             }
 
             Spacer(Modifier.height(16.dp))
@@ -364,6 +350,41 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
                 }
                 Spacer(Modifier.height(12.dp))
             }
+            } else {
+            Text(
+                "Тут лежит то, что ещё обкатывается. Может глючить.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Section("Аниме") {
+                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Каталог и плеер аниме через бота @AniMetkai",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.tertiary) {
+                        Text(
+                            "BETA",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onTertiary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onOpenAnime,
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(52.dp),
+                ) { Text("Открыть аниме") }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            Spacer(Modifier.height(16.dp))
             }
         }
     }
@@ -400,13 +421,13 @@ private val textColors = listOf(
 )
 
 @Composable
-private fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit) {
+private fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float> = 0.3f..1.8f) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
         Row {
             Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             Text("${(value * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
-        Slider(value = value, onValueChange = onChange, valueRange = 0.3f..1.8f)
+        Slider(value = value, onValueChange = onChange, valueRange = range)
     }
 }
 

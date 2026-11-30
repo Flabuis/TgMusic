@@ -119,6 +119,8 @@ private fun RadialGlowText(
     val origin = remember { FloatArray(2) }
     // Smoothed light: x, y (screen px) and shadow amount. NaN = not started yet.
     val smooth = remember { floatArrayOf(Float.NaN, Float.NaN, 0f) }
+    val shadowSize by Settings.shadowSize.collectAsState()
+    val shadowReach by Settings.shadowReach.collectAsState()
     Box(modifier) {
         Text(
             text,
@@ -149,7 +151,7 @@ private fun RadialGlowText(
                         val dx = cx - LiveLights.x[i]
                         val dy = cy - LiveLights.y[i]
                         val d = kotlin.math.sqrt(dx * dx + dy * dy)
-                        val reach = (1f - d / LiveLights.radius[i]).coerceIn(0f, 1f)
+                        val reach = (1f - d / (LiveLights.radius[i] * shadowReach)).coerceIn(0f, 1f)
                         val light = reach * LiveLights.power[i]
                         val w = light * light
                         wSum += w
@@ -179,7 +181,7 @@ private fun RadialGlowText(
                     val copies = 8
                     for (i in copies downTo 1) {
                         val k = i / copies.toFloat()
-                        val sc = 1f + 0.08f * k
+                        val sc = 1f + 0.08f * shadowSize * k
                         scale(sc, sc, pivot) {
                             drawText(l, color = Color.Black.copy(alpha = amount * 0.16f * (1.1f - k)))
                         }
