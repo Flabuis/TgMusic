@@ -59,6 +59,26 @@ object LiveClock {
     var kick by mutableFloatStateOf(0f)
 }
 
+/**
+ * Where the glowing blobs are right now, in screen pixels. Written by the full-screen
+ * background while it draws (no allocations, no recomposition), read by the sung lyric
+ * line to cast its radial shadow away from the nearest light.
+ */
+object LiveLights {
+    const val MAX = 12
+    val x = FloatArray(MAX)
+    val y = FloatArray(MAX)
+    val radius = FloatArray(MAX)
+    /** 0..1 how bright that blob is this frame. */
+    val power = FloatArray(MAX)
+    @Volatile var count = 0
+
+    internal fun put(i: Int, center: Offset, r: Float, p: Float) {
+        if (i >= MAX) return
+        x[i] = center.x; y[i] = center.y; radius[i] = r; power[i] = p.coerceIn(0f, 1f)
+    }
+}
+
 /** Runs the live background clock. Call exactly once, at the app root. */
 @Composable
 fun DriveLiveClock(playing: Boolean) {
@@ -102,6 +122,8 @@ fun LiveBackground(
     intensity: Float = 1f,
     playing: Boolean = true,
     idle: Boolean = false,
+    /** Full-screen copy: record blob positions in [LiveLights] for the lyrics shadow. */
+    publishLights: Boolean = false,
 ) {
     val userBrightness by (if (idle) Settings.idleBrightness else Settings.liveBrightness).collectAsState()
     // One shared clock (driven from MainActivity), so every copy of the background
@@ -115,7 +137,7 @@ fun LiveBackground(
     }
     val style by Settings.liveStyle.collectAsState()
     if (style == LiveStyle.FLOW) {
-        FlowBackground(palette, modifier, intensity * userBrightness)
+        FlowBackground(palette, modifier, intensity * userBrightness, publishLights)
         return
     }
     Canvas(modifier.fillMaxSize()) {
@@ -146,7 +168,9 @@ fun LiveBackground(
                 radius = radius,
                 center = center,
             )
+            if (publishLights) LiveLights.put(i, center, radius, glow)
         }
+        if (publishLights) LiveLights.count = minOf(palette.size, LiveLights.MAX)
     }
 }
 
@@ -159,6 +183,7 @@ private fun FlowBackground(
     palette: List<Color>,
     modifier: Modifier,
     strength: Float,
+    publishLights: Boolean,
 ) {
     // at least 5 clouds, so the screen is always covered
     val clouds = List(maxOf(5, palette.size)) { palette[it % palette.size] }
@@ -195,7 +220,9 @@ private fun FlowBackground(
                 radius = radius,
                 center = center,
             )
+            if (publishLights) LiveLights.put(i, center, radius, alpha)
         }
+        if (publishLights) LiveLights.count = minOf(clouds.size, LiveLights.MAX)
         // a quick flash of the brightest color on strong hits
         if (bass > 0.5f) {
             val brightest = palette.maxBy { it.luminance() }

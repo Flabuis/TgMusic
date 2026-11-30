@@ -13,6 +13,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.text.drawText
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -93,9 +98,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * "Radial shadow" like in Alight Motion: copies of the line in its own color, each a bit
- * bigger and fainter, softly blurred together — light rays spreading out from the text.
- * [strength] 0..1 fades the effect in and out. Only one line on screen uses it.
+ * "Radial shadow" like in Alight Motion, lit by the live background: the nearest glowing
+ * blob is the light, and the line casts a shadow stretched away from it. The shadow turns
+ * as the blob drifts and gets stronger when it's close and bright (bass hits).
+ *
+ * Cheap on purpose: the text is laid out once, and each frame only this one line redraws
+ * a few faded copies of that layout. No blur, no recomposition.
+ * [strength] 0..1 fades the effect in and out.
  */
 @Composable
 private fun RadialGlowText(
@@ -106,31 +115,59 @@ private fun RadialGlowText(
     modifier: Modifier = Modifier,
     fontWeight: FontWeight? = null,
 ) {
-    // Outer box takes the caller's layout; inner one hugs the text, so rays spread from its center.
-    Box(modifier) { Box {
-        if (strength > 0.01f) {
-            Box(Modifier.matchParentSize().blur(4.dp, BlurredEdgeTreatment.Unbounded)) {
-                val copies = 7
-                for (i in copies downTo 1) {
-                    val k = i / copies.toFloat()
-                    Text(
-                        text,
-                        color = color,
-                        style = style,
-                        fontWeight = fontWeight,
-                        modifier = Modifier.matchParentSize().graphicsLayer {
-                            val sc = 1f + 0.16f * k
-                            scaleX = sc
-                            scaleY = sc
-                            // nearer copies brighter, far ones fade out
-                            alpha = strength * 0.32f * (1f - k * 0.85f)
-                        },
-                    )
+    val layout = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
+    val origin = remember { FloatArray(2) }
+    Box(modifier) {
+        Text(
+            text,
+            color = color,
+            style = style,
+            fontWeight = fontWeight,
+            onTextLayout = { layout[0] = it },
+            modifier = Modifier
+                .onGloballyPositioned {
+                    val p = it.positionInWindow()
+                    origin[0] = p.x; origin[1] = p.y
                 }
-            }
-        }
-        Text(text, color = color, style = style, fontWeight = fontWeight)
-    } }
+                .drawBehind {
+                    // Reading the clock subscribes this draw to every frame.
+                    LiveClock.time
+                    val l = layout[0] ?: return@drawBehind
+                    if (strength < 0.01f || LiveLights.count == 0) return@drawBehind
+                    // Text center in screen pixels.
+                    val cx = origin[0] + size.width / 2f
+                    val cy = origin[1] + size.height / 2f
+                    // Pick the light that shines on us the most.
+                    var best = -1
+                    var bestLight = 0f
+                    for (i in 0 until LiveLights.count) {
+                        val dx = cx - LiveLights.x[i]
+                        val dy = cy - LiveLights.y[i]
+                        val d = kotlin.math.sqrt(dx * dx + dy * dy)
+                        val reach = (1f - d / LiveLights.radius[i]).coerceIn(0f, 1f)
+                        val light = reach * LiveLights.power[i]
+                        if (light > bestLight) { bestLight = light; best = i }
+                    }
+                    if (best < 0) return@drawBehind
+                    val amount = (bestLight * 1.6f).coerceAtMost(1f) * strength
+                    if (amount < 0.02f) return@drawBehind
+                    // Light position in this text's own coordinates: scaling around it
+                    // pushes copies away from the light, which is exactly a radial shadow.
+                    val pivot = androidx.compose.ui.geometry.Offset(
+                        LiveLights.x[best] - origin[0],
+                        LiveLights.y[best] - origin[1],
+                    )
+                    val copies = 8
+                    for (i in copies downTo 1) {
+                        val k = i / copies.toFloat()
+                        val sc = 1f + 0.08f * k
+                        scale(sc, sc, pivot) {
+                            drawText(l, color = Color.Black.copy(alpha = amount * 0.16f * (1.1f - k)))
+                        }
+                    }
+                },
+        )
+    }
 }
 
 /** Index of the line being sung right now (-1 before the first line). */
@@ -192,7 +229,7 @@ fun LyricsScreen(onClose: () -> Unit) {
     val live by Settings.liveBackground.collectAsState()
     val palette = rememberCoverPalette(s.coverLarge ?: s.coverSmall, listOf(bg))
     // Darker base so the glowing blobs stand out, like the player screen.
-    if (live) LiveBackground(colors = palette, base = lerp(bg, Color.Black, 0.45f), intensity = 1f, playing = s.isPlaying)
+    if (live) LiveBackground(colors = palette, base = lerp(bg, Color.Black, 0.45f), intensity = 1f, playing = s.isPlaying, publishLights = true)
     Column(Modifier.fillMaxSize().background(if (live) Color.Transparent else bg)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes()) {
@@ -346,7 +383,6 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
                         .clickable { PlayerConnection.seekTo(line.timeMs) }
                         .graphicsLayer {
                             scaleX = scale
@@ -470,7 +506,7 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
         val live by Settings.liveBackground.collectAsState()
         if (live) {
             val palette = rememberCoverPalette(s.coverLarge ?: s.coverSmall, listOf(Color(0xFF4C2C8F), Color(0xFF0E4A7A)))
-            LiveBackground(colors = palette, base = Color.Black, intensity = 0.45f, playing = s.isPlaying, idle = true)
+            LiveBackground(colors = palette, base = Color.Black, intensity = 0.45f, playing = s.isPlaying, idle = true, publishLights = true)
         }
         // Text slowly wanders a few dp so no pixel stays lit in one place (OLED burn-in).
         // Applied in graphicsLayer: sub-pixel smooth, and the screen doesn't recompose every frame.
