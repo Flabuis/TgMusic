@@ -439,11 +439,17 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
             LiveBackground(colors = palette, base = Color.Black, intensity = 0.45f, playing = s.isPlaying, idle = true)
         }
         // Text slowly wanders a few dp so no pixel stays lit in one place (OLED burn-in).
+        // Applied in graphicsLayer: sub-pixel smooth, and the screen doesn't recompose every frame.
         val drift = rememberInfiniteTransition(label = "drift")
-        val dx by drift.animateFloat(-10f, 10f, infiniteRepeatable(tween(47_000), RepeatMode.Reverse), label = "dx")
-        val dy by drift.animateFloat(-14f, 14f, infiniteRepeatable(tween(61_000), RepeatMode.Reverse), label = "dy")
+        val dx = drift.animateFloat(-10f, 10f, infiniteRepeatable(tween(47_000), RepeatMode.Reverse), label = "dx")
+        val dy = drift.animateFloat(-14f, 14f, infiniteRepeatable(tween(61_000), RepeatMode.Reverse), label = "dy")
         Column(
-            enterModifier.fillMaxSize().offset(dx.dp, dy.dp).padding(horizontal = 32.dp, vertical = 48.dp),
+            enterModifier.fillMaxSize()
+                .graphicsLayer {
+                    translationX = dx.value * density
+                    translationY = dy.value * density
+                }
+                .padding(horizontal = 32.dp, vertical = 48.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             Spacer(Modifier.weight(1f))
@@ -460,10 +466,18 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
                     label = "idleLine",
                 ) { i ->
                     Column {
+                        // Same soft shadow as on the lyrics screen, only on the current line.
+                        val base = MaterialTheme.typography.displaySmallEmphasized
                         Text(
                             synced.getOrNull(i)?.text?.ifBlank { "♪" } ?: "♪",
                             color = idleText,
-                            style = MaterialTheme.typography.displaySmallEmphasized,
+                            style = if (live) base.copy(
+                                shadow = androidx.compose.ui.graphics.Shadow(
+                                    color = Color.Black.copy(alpha = 0.35f),
+                                    offset = androidx.compose.ui.geometry.Offset(0f, 3f),
+                                    blurRadius = 14f,
+                                )
+                            ) else base,
                             fontWeight = FontWeight.Bold,
                         )
                         synced.getOrNull(i + 1)?.let {
