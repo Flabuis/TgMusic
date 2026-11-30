@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.flabuis.tgmusic.BuildConfig
+import com.flabuis.tgmusic.data.Access
 import com.flabuis.tgmusic.data.Library
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,7 +100,10 @@ object Td {
                 _authState.value = state
                 when (state) {
                     is TdApi.AuthorizationStateWaitTdlibParameters -> sendParameters()
-                    is TdApi.AuthorizationStateClosed -> createClient() // after log out: start fresh
+                    is TdApi.AuthorizationStateClosed -> {
+                        Access.reset() // next account gets checked from scratch
+                        createClient() // after log out: start fresh
+                    }
                     else -> {}
                 }
             }
