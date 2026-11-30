@@ -128,7 +128,8 @@ fun LyricsScreen(onClose: () -> Unit) {
     val s by PlayerConnection.state.collectAsState()
     val allLyrics by Lyrics.state.collectAsState()
     val lyrics = Lyrics.stateFor(allLyrics, s.mediaId)
-    val pos by rememberPosition()
+    // Position changes every frame: pass it down as State so only what really needs it redraws.
+    val posState = rememberPosition()
     val bg = rememberCoverColor(s.coverLarge ?: s.coverSmall, MaterialTheme.colorScheme.primaryContainer)
 
     // Own lyrics editor for this exact track; closes if the track changes under it.
@@ -204,7 +205,7 @@ fun LyricsScreen(onClose: () -> Unit) {
                 is LyricsState.Ready -> {
                     val synced = l.synced
                     if (synced != null) {
-                        androidx.compose.runtime.key(s.mediaId) { SyncedLyrics(synced, pos) }
+                        androidx.compose.runtime.key(s.mediaId) { SyncedLyrics(synced, posState, glow = live) }
                     } else {
                         PlainLyrics(l.plain.orEmpty())
                     }
@@ -212,10 +213,10 @@ fun LyricsScreen(onClose: () -> Unit) {
             }
         }
 
-        // Thin progress at the bottom, like Spotify.
-        val progress = if (s.durationMs > 0) (pos.toFloat() / s.durationMs).coerceIn(0f, 1f) else 0f
+        // Thin progress at the bottom, like Spotify. Read inside the lambda: redraw only, no recomposition.
+        val duration = s.durationMs
         LinearWavyProgressIndicator(
-            progress = { progress },
+            progress = { if (duration > 0) (posState.value.toFloat() / duration).coerceIn(0f, 1f) else 0f },
             amplitude = { if (s.isPlaying) 1f else 0f },
             color = Color.White,
             trackColor = Color.White.copy(alpha = 0.25f),
@@ -236,8 +237,9 @@ fun rememberLyricsColor(): Color {
 }
 
 @Composable
-private fun SyncedLyrics(lines: List<LyricLine>, pos: Long) {
-    val active = activeLine(lines, pos)
+private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runtime.State<Long>, glow: Boolean) {
+    // Recompose only when the line changes, not on every frame.
+    val active by remember(lines) { androidx.compose.runtime.derivedStateOf { activeLine(lines, posState.value) } }
     val textColor = rememberLyricsColor()
     val listState = rememberLazyListState()
     val dragged by listState.interactionSource.collectIsDraggedAsState()
@@ -293,10 +295,20 @@ private fun SyncedLyrics(lines: List<LyricLine>, pos: Long) {
                 )
                 // Active line rises a little into place.
                 val lift by animateFloatAsState(if (isActive) 0f else 6f, spring(dampingRatio = 0.6f), label = "lineLift")
+                // Soft shadow under the sung line only, so it stays readable over the glowing background.
+                val shadowAlpha by animateFloatAsState(if (isActive && glow) 0.35f else 0f, tween(450), label = "lineShadow")
+                val baseStyle = MaterialTheme.typography.headlineSmallEmphasized
+                val style = if (shadowAlpha > 0.01f) baseStyle.copy(
+                    shadow = androidx.compose.ui.graphics.Shadow(
+                        color = Color.Black.copy(alpha = shadowAlpha),
+                        offset = androidx.compose.ui.geometry.Offset(0f, 3f),
+                        blurRadius = 14f,
+                    )
+                ) else baseStyle
                 Text(
                     line.text.ifBlank { "♪" },
                     color = color,
-                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    style = style,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -397,7 +409,7 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
     val s by PlayerConnection.state.collectAsState()
     val allLyrics by Lyrics.state.collectAsState()
     val lyrics = Lyrics.stateFor(allLyrics, s.mediaId)
-    val pos by rememberPosition()
+    val posState = rememberPosition()
     val context = LocalContext.current
 
     // Screen brightness stays as it is; only keep the screen awake while music plays.
@@ -438,7 +450,7 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
             val idleText = rememberLyricsColor()
             val synced = (lyrics as? LyricsState.Ready)?.synced
             if (synced != null) {
-                val active = activeLine(synced, pos)
+                val active by remember(synced) { androidx.compose.runtime.derivedStateOf { activeLine(synced, posState.value) } }
                 AnimatedContent(
                     targetState = active,
                     transitionSpec = {
@@ -483,9 +495,9 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            val progress = if (s.durationMs > 0) (pos.toFloat() / s.durationMs).coerceIn(0f, 1f) else 0f
+            val duration = s.durationMs
             LinearWavyProgressIndicator(
-                progress = { progress },
+                progress = { if (duration > 0) (posState.value.toFloat() / duration).coerceIn(0f, 1f) else 0f },
                 amplitude = { if (s.isPlaying) 1f else 0f },
                 color = Color.White.copy(alpha = 0.7f),
                 trackColor = Color.White.copy(alpha = 0.15f),

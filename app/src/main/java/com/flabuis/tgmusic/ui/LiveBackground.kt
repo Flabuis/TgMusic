@@ -106,10 +106,7 @@ fun LiveBackground(
     val userBrightness by (if (idle) Settings.idleBrightness else Settings.liveBrightness).collectAsState()
     // One shared clock (driven from MainActivity), so every copy of the background
     // — e.g. the one seen through the glass buttons — shows exactly the same picture.
-    val time = LiveClock.time
-    val bass = LiveClock.bass
-    val energy = LiveClock.energy
-    val mood = LiveClock.mood
+    // The clock is read only inside Canvas: each frame just redraws, nothing recomposes.
 
     val target = if (colors.isEmpty()) listOf(Color(0xFF4C2C8F), Color(0xFF1E3A8A)) else colors
     // New cover = colors flow into the new ones instead of switching in one frame.
@@ -118,10 +115,14 @@ fun LiveBackground(
     }
     val style by Settings.liveStyle.collectAsState()
     if (style == LiveStyle.FLOW) {
-        FlowBackground(palette, modifier, intensity * userBrightness, time, LiveClock.kick, bass, mood)
+        FlowBackground(palette, modifier, intensity * userBrightness)
         return
     }
     Canvas(modifier.fillMaxSize()) {
+        val time = LiveClock.time
+        val bass = LiveClock.bass
+        val energy = LiveClock.energy
+        val mood = LiveClock.mood
         drawRect(base)
         val w = size.width
         val h = size.height
@@ -158,15 +159,15 @@ private fun FlowBackground(
     palette: List<Color>,
     modifier: Modifier,
     strength: Float,
-    time: Float,
-    kick: Float,
-    bass: Float,
-    mood: Float,
 ) {
     // at least 5 clouds, so the screen is always covered
     val clouds = List(maxOf(5, palette.size)) { palette[it % palette.size] }
     val darkest = palette.minBy { it.luminance() }
     Canvas(modifier.fillMaxSize()) {
+        val time = LiveClock.time
+        val kick = LiveClock.kick
+        val bass = LiveClock.bass
+        val mood = LiveClock.mood
         val w = size.width
         val h = size.height
         val maxSide = maxOf(w, h)
