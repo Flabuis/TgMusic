@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -208,13 +209,19 @@ private fun SyncStep(
     // Next line waiting for a tap.
     var cursor by remember { mutableIntStateOf(times.indexOfFirst { it == null }.let { if (it < 0) lines.size else it }) }
     val s by PlayerConnection.state.collectAsState()
-    val pos by rememberPosition()
+    val posState = rememberPosition()
     val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
     val done = times.none { it == null }
 
     // Line playing right now, by the times already set (to check your work).
-    val playing = times.withIndex().filter { it.value != null && it.value!! <= pos + 250 }.maxByOrNull { it.value!! }?.index ?: -1
+    // derivedStateOf: recomposes when the line changes, not on every frame.
+    val playing by remember {
+        derivedStateOf {
+            val pos = posState.value
+            times.withIndex().filter { it.value != null && it.value!! <= pos + 250 }.maxByOrNull { it.value!! }?.index ?: -1
+        }
+    }
 
     LaunchedEffect(cursor) {
         if (cursor in lines.indices) listState.animateScrollToItem((cursor - 2).coerceAtLeast(0))
@@ -289,13 +296,10 @@ private fun SyncStep(
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                shortTime(pos) + if (s.durationMs > 0) " / " + shortTime(s.durationMs) else "",
-                style = MaterialTheme.typography.titleMedium,
-            )
+            EditorClock(posState, s.durationMs)
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(onClick = { PlayerConnection.seekTo((pos - 5000).coerceAtLeast(0)) }, shapes = ButtonDefaults.shapes()) {
+                FilledTonalButton(onClick = { PlayerConnection.seekTo((posState.value - 5000).coerceAtLeast(0)) }, shapes = ButtonDefaults.shapes()) {
                     Text("−5 с")
                 }
                 FilledTonalIconButton(
@@ -329,7 +333,7 @@ private fun SyncStep(
                     Button(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            times[cursor] = pos
+                            times[cursor] = posState.value
                             // Find the next line still without a time.
                             val next = (cursor + 1 until lines.size).firstOrNull { times[it] == null }
                             cursor = next ?: lines.size
@@ -355,4 +359,14 @@ private fun SyncStep(
             }
         }
     }
+}
+
+/** "1:23 / 3:45"; recomposes once a second instead of every frame. */
+@Composable
+private fun EditorClock(posState: androidx.compose.runtime.State<Long>, durationMs: Long) {
+    val sec by remember { derivedStateOf { posState.value / 1000 } }
+    Text(
+        shortTime(sec * 1000) + if (durationMs > 0) " / " + shortTime(durationMs) else "",
+        style = MaterialTheme.typography.titleMedium,
+    )
 }
