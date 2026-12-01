@@ -4,6 +4,21 @@ package com.flabuis.tgmusic.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -124,31 +139,53 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
         )
 
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-            // Two tabs: looks & everything else
-            Row(
+            // Tabs: a pill slides under the chosen one (springy, like Material 3 Expressive)
+            val tabs = listOf("Кастомизация", "Основные", "Бета")
+            BoxWithConstraints(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainer).padding(4.dp),
             ) {
-                listOf("Кастомизация", "Основные", "Бета").forEachIndexed { i, label ->
-                    val selected = tab == i
-                    val bg by animateColorAsState(
-                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, label = "tabBg",
-                    )
-                    val fg by animateColorAsState(
-                        if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "tabFg",
-                    )
-                    Box(
-                        Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(24.dp))
-                            .background(bg).clickable { tab = i },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(label, color = fg, style = MaterialTheme.typography.titleSmallEmphasized)
+                val tabWidth = maxWidth / tabs.size
+                val pillX by animateDpAsState(
+                    tabWidth * tab,
+                    spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
+                    label = "tabPill",
+                )
+                Box(
+                    Modifier.offset(x = pillX).width(tabWidth).height(48.dp)
+                        .clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primary),
+                )
+                Row(Modifier.fillMaxWidth()) {
+                    tabs.forEachIndexed { i, label ->
+                        val fg by animateColorAsState(
+                            if (tab == i) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            label = "tabFg",
+                        )
+                        Box(
+                            Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(24.dp)).clickable { tab = i },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FitText(label, fg, MaterialTheme.typography.titleSmallEmphasized)
+                        }
                     }
                 }
             }
             Spacer(Modifier.height(16.dp))
 
-            if (tab == 0) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    // new tab comes from the side you tapped towards
+                    val dir = if (targetState > initialState) 1 else -1
+                    val move = spring<IntOffset>(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                    (slideInHorizontally(move) { dir * it / 3 } + fadeIn(tween(220, delayMillis = 60)))
+                        .togetherWith(slideOutHorizontally(move) { -dir * it / 3 } + fadeOut(tween(150)))
+                        .using(SizeTransform(clip = false))
+                },
+                label = "settingsTab",
+            ) { t ->
+            Column {
+            if (t == 0) {
             Section("Тема") {
                 AppTheme.entries.forEach { t ->
                     Row(
@@ -260,7 +297,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
 
             Spacer(Modifier.height(16.dp))
 
-            } else if (tab == 1) {
+            } else if (t == 1) {
             val eqOn by Equalizer.enabled.collectAsState()
             val eqPreset by Equalizer.preset.collectAsState()
             Section("Эквалайзер") {
@@ -425,8 +462,28 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
 
             Spacer(Modifier.height(16.dp))
             }
+            }
+            }
         }
     }
+}
+
+/** One line that shrinks its font until it fits (long words + big system font size). */
+@Composable
+private fun FitText(text: String, color: Color, style: TextStyle) {
+    var size by remember(text, style) { mutableStateOf(style.fontSize) }
+    var ready by remember(text, style) { mutableStateOf(false) }
+    Text(
+        text,
+        color = color,
+        style = style.copy(fontSize = size),
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.padding(horizontal = 6.dp).drawWithContent { if (ready) drawContent() },
+        onTextLayout = {
+            if (it.hasVisualOverflow && size.value > 9f) size = size * 0.92f else ready = true
+        },
+    )
 }
 
 @Composable
