@@ -33,6 +33,15 @@ enum class HomeSort(val title: String) {
     CUSTOM("Свой порядок"),
 }
 
+/** How one track flows into the next when Mix is on. */
+enum class MixStyle(val title: String, val hint: String) {
+    AUTO("Авто", "Плеер сам выбирает переход под темп и тональность треков"),
+    FADE("Fade", "Один трек мягко затухает, другой нарастает"),
+    RISE("Rise", "Старый трек «улетает» вверх через фильтр, новый проявляется из глухого звука"),
+    BLEND("Blend", "Как у диджеев: треки играют вместе в такт, а посередине меняются басами"),
+    ECHO("Echo", "Старый трек обрывается эхом в такт, новый заходит поверх"),
+}
+
 object Settings {
     private lateinit var ctx: Context
 
@@ -71,6 +80,15 @@ object Settings {
         _crossfadeSec.value = sec
         prefs().edit().putInt("crossfade", sec).apply()
     }
+
+    private val _mixOn = MutableStateFlow(false)
+    /** Mix: DJ-style transitions in tempo, like Mix in Spotify. */
+    val mixOn: StateFlow<Boolean> = _mixOn
+    fun setMixOn(on: Boolean) { _mixOn.value = on; prefs().edit().putBoolean("mix_on", on).apply() }
+
+    private val _mixStyle = MutableStateFlow(MixStyle.AUTO)
+    val mixStyle: StateFlow<MixStyle> = _mixStyle
+    fun setMixStyle(v: MixStyle) { _mixStyle.value = v; prefs().edit().putString("mix_style", v.name).apply() }
 
     private val _liveBrightness = MutableStateFlow(1f)
     /** Brightness of the live background in the app (0.3..1.8, 1 = default). */
@@ -112,6 +130,9 @@ object Settings {
         _idleBrightness.value = prefs().getFloat("idle_brightness", 1f)
         _lyricsColor.value = prefs().getInt("lyrics_color", 0xFFFFFFFF.toInt())
         _crossfadeSec.value = prefs().getInt("crossfade", 6)
+        _mixOn.value = prefs().getBoolean("mix_on", false)
+        val mix = prefs().getString("mix_style", null)
+        _mixStyle.value = MixStyle.entries.firstOrNull { it.name == mix } ?: MixStyle.AUTO
         _liveBackground.value = prefs().getBoolean("live_bg", true)
         val style = prefs().getString("live_style", null)
         _liveStyle.value = LiveStyle.entries.firstOrNull { it.name == style } ?: LiveStyle.GLOW

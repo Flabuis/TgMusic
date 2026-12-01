@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.flabuis.tgmusic.data.MixStyle
 import com.flabuis.tgmusic.data.Settings
 import com.flabuis.tgmusic.td.TgDataSource
 import com.flabuis.tgmusic.ui.ImageCache
@@ -37,6 +38,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.pow
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -69,6 +73,7 @@ class PlaybackService : MediaSessionService() {
 
     /** A player that measures the bass and streams from Telegram. */
     private fun newPlayer(): ExoPlayer {
+        val fx = MixFx()
         // Audio is measured on its way to the speaker and shown in sync with what you hear.
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -79,7 +84,7 @@ class PlaybackService : MediaSessionService() {
                 DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(EqProcessor()))
+                    .setAudioProcessors(arrayOf(EqProcessor(), fx))
                     .build()
             )
         }
@@ -89,7 +94,17 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true) // pause when headphones are unplugged
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-            .also { it.addListener(listener) }
+            .also {
+                it.addListener(listener)
+                fxs[it] = fx
+            }
+    }
+
+    private val fxs = HashMap<ExoPlayer, MixFx>()
+
+    private fun releasePlayer(p: ExoPlayer) {
+        fxs.remove(p)
+        p.release()
     }
 
     override fun onCreate() {
@@ -164,41 +179,187 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    // ---------- Crossfade ----------
+    // ---------- Crossfade and Mix ----------
+
+    /** How one transition goes. Times are positions in the OLD track. */
+    private class Plan(
+        val itemId: String,
+        val startAt: Long,
+        val length: Long,
+        val style: MixStyle, // never AUTO here
+        /** Where the next track starts (on its beat, after its leading silence). */
+        val nextStart: Long,
+        /** Speed of the next track while they overlap, so its tempo matches. 1 = as is. */
+        val speed: Float,
+        val beatMs: Float,
+    )
+
+    /** Next player, already loaded and waiting silently a few seconds before the transition. */
+    private var armed: ExoPlayer? = null
+    private var armedPlan: Plan? = null
+    private var analysisKey: String? = null
 
     /** Watches the end of each track and starts the next one early, overlapping. */
     private fun watchForCrossfade() {
         scope.launch {
             while (isActive) {
-                delay(100)
-                val fadeMs = Settings.crossfadeSec.value * 1000L
-                val p = session?.player as? ExoPlayer ?: continue
-                if (fadeMs <= 0 || fadeJob?.isActive == true) continue
-                if (!p.isPlaying || p.repeatMode == Player.REPEAT_MODE_ONE || !p.hasNextMediaItem()) continue
-                val duration = p.duration
-                if (duration == C.TIME_UNSET || duration < fadeMs * 3) continue
-                val remaining = duration - p.currentPosition
-                // fade exactly over what's left, so the old track ends as the fade ends
-                if (remaining <= fadeMs) startCrossfade(p, remaining.coerceAtLeast(500))
+                val p = session?.player as? ExoPlayer
+                if (p == null || fadeJob?.isActive == true || !p.isPlaying) {
+                    delay(150)
+                    continue
+                }
+                if (Settings.mixOn.value) requestAnalysis(p)
+                val plan = planFor(p)
+                if (plan == null) {
+                    disarm()
+                    delay(100)
+                    continue
+                }
+                val pos = p.currentPosition
+                val ap = armedPlan
+                if (ap != null && (ap.itemId != plan.itemId || ap.startAt != plan.startAt || ap.nextStart != plan.nextStart)) disarm()
+                val left = plan.startAt - pos
+                when {
+                    left > 3000 -> { disarm(); delay(100) }
+                    left > 300 -> {
+                        if (armed == null) arm(p, plan)
+                        delay(if (left > 600) 100 else 20)
+                    }
+                    left > 0 -> {
+                        // land exactly on the beat
+                        delay(left)
+                        if (session?.player === p && p.isPlaying) startTransition(p, plan)
+                    }
+                    else -> {
+                        // late (user seeked into the end): overlap whatever is left, no beat sync
+                        val end = plan.startAt + plan.length
+                        val rest = end - pos
+                        if (rest >= 500) {
+                            disarm()
+                            startTransition(p, Plan(plan.itemId, pos, rest, plan.style, plan.nextStart, 1f, plan.beatMs))
+                        } else delay(100)
+                    }
+                }
             }
         }
     }
 
-    /**
-     * Two players at once: the new one starts the next track silently and becomes the
-     * session player (notification, app UI follow it), the old one fades out underneath.
-     */
-    private fun startCrossfade(old: ExoPlayer, fadeMs: Long) {
+    /** Ask the analyzer about the current and the next track (it remembers what it already did). */
+    private fun requestAnalysis(p: ExoPlayer) {
+        val cur = p.currentMediaItem?.mediaId ?: return
+        val next = if (p.hasNextMediaItem()) p.getMediaItemAt(p.nextMediaItemIndex).mediaId else ""
+        val key = "$cur|$next"
+        if (key == analysisKey) return
+        analysisKey = key
+        MixAnalyzer.request(cur, prefetch = false)
+        if (next.isNotEmpty()) MixAnalyzer.request(next, prefetch = true)
+    }
+
+    private fun planFor(p: ExoPlayer): Plan? {
+        if (p.repeatMode == Player.REPEAT_MODE_ONE || !p.hasNextMediaItem()) return null
+        val duration = p.duration
+        if (duration == C.TIME_UNSET) return null
+        val curId = p.currentMediaItem?.mediaId ?: return null
+        val mix = Settings.mixOn.value
+        if (mix) {
+            val nextId = p.getMediaItemAt(p.nextMediaItemIndex).mediaId
+            val a = MixAnalyzer.get(curId)
+            val b = MixAnalyzer.get(nextId)
+            if (a != null && b != null) mixPlan(curId, duration, a, b)?.let { return it }
+        }
+        var fadeMs = Settings.crossfadeSec.value * 1000L
+        if (mix && fadeMs <= 0) fadeMs = 6000 // Mix on but the track isn't analysed yet
+        if (fadeMs <= 0 || duration < fadeMs * 3) return null
+        return Plan(curId, duration - fadeMs, fadeMs, MixStyle.FADE, 0L, 1f, 0f)
+    }
+
+    /** DJ-style plan: where to start, how long, which effect, how to fit the tempo. */
+    private fun mixPlan(curId: String, duration: Long, a: TrackInfo, b: TrackInfo): Plan? {
+        val end = if (a.endMs in 1..duration) a.endMs else duration
+        val speed = tempoMatch(a, b)
+        val keysFit = a.keyFits(b)
+        val style = when (val s = Settings.mixStyle.value) {
+            MixStyle.AUTO -> when {
+                speed != null && keysFit -> MixStyle.BLEND
+                speed != null -> MixStyle.RISE
+                a.confident -> MixStyle.ECHO
+                else -> MixStyle.FADE
+            }
+            else -> s
+        }
+        val beat = if (a.confident) a.beatLenMs else 0f
+        val beats = when (style) {
+            MixStyle.BLEND, MixStyle.RISE -> 16
+            else -> 8
+        }
+        val want = (if (beat > 0f) beat * beats else if (beats == 16) 10000f else 6000f).toLong().coerceIn(3000L, 20000L)
+
+        // Start at the outro if it's about the right place, otherwise just before the end.
+        var start = end - want
+        if (a.outroStartMs in (end - want * 3 / 2)..(end - want / 2)) start = a.outroStartMs
+        if (beat > 0f) {
+            // snap to the bar (4 beats), so phrases line up
+            val bar = beat * 4
+            start = (a.beatMs + Math.round((start - a.beatMs) / bar) * bar).toLong()
+            while (end - start < 2500) start -= bar.toLong()
+        }
+        if (start < 20_000 || start < duration / 3) return null
+
+        var nextStart = b.startMs
+        if (b.confident) {
+            val nb = b.beatLenMs
+            nextStart = (b.beatMs + ceil((b.startMs - b.beatMs) / nb) * nb).toLong()
+        }
+        return Plan(curId, start, end - start, style, nextStart.coerceAtLeast(0L), speed ?: 1f, beat)
+    }
+
+    /** Speed for the next track so both play at the same tempo, or null if they're too far apart. */
+    private fun tempoMatch(a: TrackInfo, b: TrackInfo): Float? {
+        if (!a.confident || !b.confident) return null
+        return listOf(b.bpm, b.bpm * 2, b.bpm / 2)
+            .map { a.bpm / it }
+            .filter { abs(it - 1f) <= 0.08f }
+            .minByOrNull { abs(it - 1f) }
+    }
+
+    /** Loads the next track a few seconds early, paused and silent, so it starts exactly on time. */
+    private fun arm(old: ExoPlayer, plan: Plan) {
         val next = newPlayer()
         val items = (0 until old.mediaItemCount).map { old.getMediaItemAt(it) }
-        next.setMediaItems(items, old.nextMediaItemIndex, 0L)
+        next.setMediaItems(items, old.nextMediaItemIndex, plan.nextStart)
         next.repeatMode = old.repeatMode
         if (old.shuffleModeEnabled) {
             next.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(shuffleOrderOf(old), System.nanoTime()))
             next.shuffleModeEnabled = true
         }
         next.volume = 0f
+        next.playWhenReady = false
+        if (plan.speed != 1f) next.setPlaybackSpeed(plan.speed)
         next.prepare()
+        armed = next
+        armedPlan = plan
+    }
+
+    private fun disarm() {
+        armed?.let { releasePlayer(it) }
+        armed = null
+        armedPlan = null
+    }
+
+    /**
+     * Two players at once: the new one starts the next track and becomes the session player
+     * (notification, app UI follow it), the old one goes out underneath with the chosen effect.
+     */
+    private fun startTransition(old: ExoPlayer, plan: Plan) {
+        var next = armed
+        val wanted = if (old.hasNextMediaItem()) old.getMediaItemAt(old.nextMediaItemIndex).mediaId else null
+        if (next == null || armedPlan !== plan || next.currentMediaItem?.mediaId != wanted) {
+            disarm()
+            arm(old, plan)
+            next = armed!!
+        }
+        armed = null
+        armedPlan = null
 
         // The old player must only finish its current song and then stop. Without this it
         // moved on to the next song by itself, and you heard that song start a second time.
@@ -216,20 +377,81 @@ class PlaybackService : MediaSessionService() {
         PlayerConnection.markForward()
         session?.player = next
 
+        val fxOld = fxs[old]
+        val fxNew = fxs[next]
+        fxOld?.echoDelayMs = if (plan.beatMs > 0f) plan.beatMs * 0.75f else 375f
         fadingOut = old
         fadeJob = scope.launch {
-            val steps = (fadeMs / 40).toInt().coerceAtLeast(1)
-            for (i in 1..steps) {
-                if (!next.playWhenReady) old.pause() // paused during the fade: stop both
-                val t = i.toFloat() / steps
-                // equal-power curve: loudness stays even in the middle
-                next.volume = sin(t * PI / 2).toFloat()
-                old.volume = cos(t * PI / 2).toFloat()
-                delay(40)
+            while (true) {
+                // paused during the transition: stop both; resumed: both go on
+                if (!next.playWhenReady) {
+                    if (old.playWhenReady) old.pause()
+                } else if (!old.playWhenReady && old.playbackState != Player.STATE_ENDED) old.play()
+
+                // progress follows the old track, so a pause doesn't break the transition
+                val t = ((old.currentPosition - plan.startAt).toFloat() / plan.length).coerceIn(0f, 1f)
+                applyCurve(plan.style, t, plan, old, next, fxOld, fxNew)
+                if (t >= 1f || old.playbackState == Player.STATE_ENDED || old.playbackState == Player.STATE_IDLE) break
+                delay(30)
             }
             next.volume = 1f
-            old.release()
+            fxNew?.neutral()
+            releasePlayer(old)
             fadingOut = null
+            // back to the track's own tempo, slowly enough not to be heard
+            if (plan.speed != 1f) scope.launch {
+                val steps = 80
+                for (i in 1..steps) {
+                    if (session?.player !== next) break
+                    next.setPlaybackSpeed(plan.speed + (1f - plan.speed) * i / steps)
+                    delay(100)
+                }
+            }
+        }
+    }
+
+    /** Volumes and effects of both tracks at moment [t] (0 = start of the transition, 1 = end). */
+    private fun applyCurve(style: MixStyle, t: Float, plan: Plan, old: ExoPlayer, next: ExoPlayer, fxOld: MixFx?, fxNew: MixFx?) {
+        fun ramp(from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
+        fun up(x: Float) = sin(x * PI / 2).toFloat()
+        fun down(x: Float) = cos(x * PI / 2).toFloat()
+        /** 0 = off, 1 = [max] Hz; sweeps evenly by ear (exponentially). */
+        fun sweep(x: Float, min: Float, max: Float) = if (x <= 0.01f) 0f else min * (max / min).pow(x)
+
+        when (style) {
+            MixStyle.FADE, MixStyle.AUTO -> {
+                // equal-power curve: loudness stays even in the middle
+                next.volume = up(t)
+                old.volume = down(t)
+            }
+            MixStyle.BLEND -> {
+                // both play in tempo; at the middle the bass jumps from the old track to the new one
+                val w = if (plan.beatMs > 0f) (plan.beatMs / plan.length).coerceIn(0.02f, 0.1f) else 0.05f
+                val x = ramp(0.5f - w, 0.5f + w)
+                val swap = x * x * (3 - 2 * x)
+                fxNew?.highPassHz = sweep(1f - swap, 30f, 300f)
+                fxOld?.highPassHz = sweep(swap, 30f, 300f)
+                next.volume = up(ramp(0f, 0.45f))
+                old.volume = down(ramp(0.6f, 1f))
+            }
+            MixStyle.RISE -> {
+                // old one rises away through a filter, new one comes out of a muffled sound
+                fxOld?.highPassHz = sweep(ramp(0f, 0.9f), 30f, 2500f)
+                old.volume = down(ramp(0.55f, 1f))
+                val open = ramp(0f, 0.75f)
+                fxNew?.lowPassHz = if (open >= 1f) 0f else 300f * (18000f / 300f).pow(open)
+                next.volume = up(ramp(0f, 0.5f))
+            }
+            MixStyle.ECHO -> {
+                // old track is cut, only its echo in tempo stays and dies away
+                val cut = ramp(0.1f, 0.3f)
+                fxOld?.echoFeedback = 0.55f
+                fxOld?.echoWet = 0.7f
+                fxOld?.echoSend = 1f - cut
+                fxOld?.dry = 1f - cut
+                old.volume = down(ramp(0.5f, 1f))
+                next.volume = up(ramp(0.2f, 0.55f))
+            }
         }
     }
 
@@ -313,8 +535,10 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         scope.cancel()
+        disarm()
         fadingOut?.release()
         fadingOut = null
+        fxs.clear()
         session?.run {
             player.release()
             release()

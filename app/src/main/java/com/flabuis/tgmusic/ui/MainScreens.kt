@@ -146,6 +146,7 @@ import androidx.media3.common.Player
 import com.flabuis.tgmusic.data.Channel
 import com.flabuis.tgmusic.data.Library
 import com.flabuis.tgmusic.data.Track
+import com.flabuis.tgmusic.player.MixAnalyzer
 import com.flabuis.tgmusic.player.PlayerConnection
 import com.flabuis.tgmusic.td.Td
 import kotlinx.coroutines.launch
@@ -1301,6 +1302,8 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(28.dp))
+            val mixOn by Settings.mixOn.collectAsState()
+            val mixInfos by MixAnalyzer.infos.collectAsState()
             AnimatedContent(
                 targetState = s,
                 contentKey = { it.mediaId },
@@ -1317,6 +1320,15 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val mix = st.mediaId?.let { mixInfos[it] }
+                    if (mixOn && mix != null && mix.bpm > 0f) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            listOf("${(mix.bpm + 0.5f).toInt()} BPM", mix.camelot).filter { it.isNotEmpty() }.joinToString(" · "),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             s.error?.let {

@@ -62,6 +62,7 @@ import com.flabuis.tgmusic.data.AppTheme
 import com.flabuis.tgmusic.data.Downloads
 import com.flabuis.tgmusic.data.Equalizer
 import com.flabuis.tgmusic.data.LiveStyle
+import com.flabuis.tgmusic.data.MixStyle
 import com.flabuis.tgmusic.data.Settings
 import com.flabuis.tgmusic.data.UpdateState
 import com.flabuis.tgmusic.data.Updater
@@ -314,6 +315,44 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
                     steps = 11,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            val mixOn by Settings.mixOn.collectAsState()
+            Section("Сведение (Mix)") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Переходы как у диджея: плеер узнаёт темп и тональность треков, " +
+                            "подгоняет следующий трек под бит текущего и сводит их с эффектом. " +
+                            "Пока трек не разобран, работает обычный кроссфейд.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = mixOn, onCheckedChange = { Settings.setMixOn(it) })
+                }
+                if (mixOn) {
+                    val mixStyle by Settings.mixStyle.collectAsState()
+                    MixStyle.entries.forEach { st ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { Settings.setMixStyle(st) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = mixStyle == st, onClick = { Settings.setMixStyle(st) })
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(st.title, style = MaterialTheme.typography.bodyLarge)
+                                Text(st.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(16.dp))
