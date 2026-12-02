@@ -40,13 +40,52 @@ fun rememberCoverPalette(fileId: Int?, fallback: List<Color>): List<Color> {
         val bmp = try { ImageCache.load(id) } catch (e: Exception) { null } ?: return@LaunchedEffect
         colors = withContext(Dispatchers.Default) {
             val p = Palette.from(bmp.asAndroidBitmap()).maximumColorCount(16).generate()
-            listOfNotNull(p.vibrantSwatch, p.darkVibrantSwatch, p.mutedSwatch, p.lightVibrantSwatch, p.dominantSwatch)
-                .map { it.rgb }.distinct().take(4)
-                .map { Color(ColorUtils.blendARGB(it, android.graphics.Color.BLACK, 0.15f)) }
-                .takeIf { it.size >= 2 }
+            val picked = ArrayList<Int>(4)
+            listOfNotNull(
+                p.vibrantSwatch, p.darkVibrantSwatch, p.mutedSwatch, p.lightVibrantSwatch,
+                p.lightMutedSwatch, p.dominantSwatch, p.darkMutedSwatch,
+            ).forEach { sw ->
+                val c = glowable(sw.rgb)
+                // skip near-copies: a dark cover otherwise gives four almost identical blacks
+                if (picked.size < 4 && picked.none { colorDistance(it, c) < 14.0 }) picked += c
+            }
+            // Black-and-white covers boil down to one grey: add a lighter and a darker shade of it.
+            if (picked.size == 1) {
+                picked += shade(picked[0], +0.14f)
+                picked += shade(picked[0], -0.12f)
+            }
+            picked.map { Color(it) }.takeIf { it.size >= 2 }
         }
     }
     return colors ?: fallback
+}
+
+/**
+ * Cover colors are often almost black (dark or black-and-white art). Drawn as glowing blobs on a
+ * black screen they're invisible, so the background looks dead even though it pulses with the bass.
+ * Pull every color into a visible lightness range; greys become a silver glow.
+ */
+private fun glowable(rgb: Int): Int {
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(rgb, hsl)
+    val grey = hsl[1] < 0.15f
+    hsl[2] = hsl[2].coerceIn(if (grey) 0.5f else 0.4f, 0.72f)
+    return ColorUtils.HSLToColor(hsl)
+}
+
+private fun shade(rgb: Int, dl: Float): Int {
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(rgb, hsl)
+    hsl[2] = (hsl[2] + dl).coerceIn(0.35f, 0.8f)
+    return ColorUtils.HSLToColor(hsl)
+}
+
+private fun colorDistance(a: Int, b: Int): Double {
+    val la = DoubleArray(3)
+    val lb = DoubleArray(3)
+    ColorUtils.colorToLAB(a, la)
+    ColorUtils.colorToLAB(b, lb)
+    return ColorUtils.distanceEuclidean(la, lb)
 }
 
 /** Shared animation state of the live background. */
