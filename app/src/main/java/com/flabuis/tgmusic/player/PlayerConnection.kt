@@ -27,6 +27,11 @@ data class PlayerUi(
     val error: String? = null,
     val coverSmall: Int? = null,
     val coverLarge: Int? = null,
+    /** The track that plays after this one (for the transition editor). */
+    val nextMediaId: String? = null,
+    val nextTitle: String = "",
+    val nextArtist: String = "",
+    val nextCover: Int? = null,
 )
 
 /** UI side of the player: talks to [PlaybackService] through a MediaController. */
@@ -88,6 +93,8 @@ object PlayerConnection {
         // Metadata of the queue item itself (what we set from Telegram), so the title always
         // belongs to the same track as mediaId. c.mediaMetadata can lag behind on track change.
         val meta = c.currentMediaItem?.mediaMetadata ?: c.mediaMetadata
+        val nextItem = if (c.hasNextMediaItem()) c.getMediaItemAt(c.nextMediaItemIndex) else null
+        val nextMeta = nextItem?.mediaMetadata
         _state.value = PlayerUi(
             hasMedia = c.mediaItemCount > 0,
             isPlaying = c.isPlaying,
@@ -101,6 +108,10 @@ object PlayerConnection {
             error = if (c.playerError != null) _state.value.error else null,
             coverSmall = meta.extras?.getInt(EXTRA_COVER_SMALL)?.takeIf { it != 0 },
             coverLarge = meta.extras?.getInt(EXTRA_COVER_LARGE)?.takeIf { it != 0 },
+            nextMediaId = nextItem?.mediaId,
+            nextTitle = nextMeta?.title?.toString() ?: "",
+            nextArtist = nextMeta?.artist?.toString() ?: "",
+            nextCover = nextMeta?.extras?.getInt(EXTRA_COVER_SMALL)?.takeIf { it != 0 },
         )
     }
 

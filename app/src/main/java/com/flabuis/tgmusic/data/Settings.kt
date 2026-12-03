@@ -40,6 +40,8 @@ enum class MixStyle(val title: String, val hint: String) {
     RISE("Rise", "Старый трек «улетает» вверх через фильтр, новый проявляется из глухого звука"),
     BLEND("Blend", "Как у диджеев: треки играют вместе в такт, а посередине меняются басами"),
     ECHO("Echo", "Старый трек обрывается эхом в такт, новый заходит поверх"),
+    /** Only in the transition editor: lines drawn by hand. */
+    CUSTOM("Своё", "Нарисованные вручную линии громкости, басов и верхов"),
 }
 
 object Settings {

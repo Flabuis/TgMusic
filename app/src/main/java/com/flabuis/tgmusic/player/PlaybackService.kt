@@ -22,6 +22,10 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.flabuis.tgmusic.data.MixCurves
+import com.flabuis.tgmusic.data.MixEdit
+import com.flabuis.tgmusic.data.MixEdits
+import com.flabuis.tgmusic.data.MixParam
 import com.flabuis.tgmusic.data.MixStyle
 import com.flabuis.tgmusic.data.Settings
 import com.flabuis.tgmusic.td.TgDataSource
@@ -40,6 +44,7 @@ import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.cos
 import kotlin.math.sin
@@ -135,6 +140,8 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         watchForCrossfade()
+        MixControl.preview = { id, at -> scope.launch { previewMix(id, at) } }
+        MixControl.stop = { scope.launch { abortTransition(); session?.player?.pause() } }
         vibrateWithBass()
     }
 
@@ -181,22 +188,9 @@ class PlaybackService : MediaSessionService() {
 
     // ---------- Crossfade and Mix ----------
 
-    /** How one transition goes. Times are positions in the OLD track. */
-    private class Plan(
-        val itemId: String,
-        val startAt: Long,
-        val length: Long,
-        val style: MixStyle, // never AUTO here
-        /** Where the next track starts (on its beat, after its leading silence). */
-        val nextStart: Long,
-        /** Speed of the next track while they overlap, so its tempo matches. 1 = as is. */
-        val speed: Float,
-        val beatMs: Float,
-    )
-
     /** Next player, already loaded and waiting silently a few seconds before the transition. */
     private var armed: ExoPlayer? = null
-    private var armedPlan: Plan? = null
+    private var armedPlan: MixPlan? = null
     private var analysisKey: String? = null
 
     /** Watches the end of each track and starts the next one early, overlapping. */
@@ -236,7 +230,7 @@ class PlaybackService : MediaSessionService() {
                         val rest = end - pos
                         if (rest >= 500) {
                             disarm()
-                            startTransition(p, Plan(plan.itemId, pos, rest, plan.style, plan.nextStart, 1f, plan.beatMs))
+                            startTransition(p, MixPlan(plan.itemId, plan.nextId, pos, rest, plan.style, plan.nextStart, 1f, plan.beatMs))
                         } else delay(100)
                     }
                 }
@@ -255,75 +249,52 @@ class PlaybackService : MediaSessionService() {
         if (next.isNotEmpty()) MixAnalyzer.request(next, prefetch = true)
     }
 
-    private fun planFor(p: ExoPlayer): Plan? {
+    private fun planFor(p: ExoPlayer): MixPlan? {
         if (p.repeatMode == Player.REPEAT_MODE_ONE || !p.hasNextMediaItem()) return null
         val duration = p.duration
         if (duration == C.TIME_UNSET) return null
         val curId = p.currentMediaItem?.mediaId ?: return null
+        val nextId = p.getMediaItemAt(p.nextMediaItemIndex).mediaId
         val mix = Settings.mixOn.value
         if (mix) {
-            val nextId = p.getMediaItemAt(p.nextMediaItemIndex).mediaId
             val a = MixAnalyzer.get(curId)
             val b = MixAnalyzer.get(nextId)
-            if (a != null && b != null) mixPlan(curId, duration, a, b)?.let { return it }
+            if (a != null && b != null) {
+                MixPlanner.plan(curId, nextId, duration, a, b, Settings.mixStyle.value, MixEdits.effective(curId, nextId))
+                    ?.let { return it }
+            }
         }
         var fadeMs = Settings.crossfadeSec.value * 1000L
         if (mix && fadeMs <= 0) fadeMs = 6000 // Mix on but the track isn't analysed yet
         if (fadeMs <= 0 || duration < fadeMs * 3) return null
-        return Plan(curId, duration - fadeMs, fadeMs, MixStyle.FADE, 0L, 1f, 0f)
+        return MixPlan(curId, nextId, duration - fadeMs, fadeMs, MixStyle.FADE, 0L, 1f, 0f)
     }
 
-    /** DJ-style plan: where to start, how long, which effect, how to fit the tempo. */
-    private fun mixPlan(curId: String, duration: Long, a: TrackInfo, b: TrackInfo): Plan? {
-        val end = if (a.endMs in 1..duration) a.endMs else duration
-        val speed = tempoMatch(a, b)
-        val keysFit = a.keyFits(b)
-        val style = when (val s = Settings.mixStyle.value) {
-            MixStyle.AUTO -> when {
-                speed != null && keysFit -> MixStyle.BLEND
-                speed != null -> MixStyle.RISE
-                a.confident -> MixStyle.ECHO
-                else -> MixStyle.FADE
-            }
-            else -> s
+    /** Stops a running transition at once: the old track goes silent, the new one plays as is. */
+    private fun abortTransition() {
+        fadeJob?.cancel()
+        fadeJob = null
+        fadingOut?.let { releasePlayer(it) }
+        fadingOut = null
+        (session?.player as? ExoPlayer)?.let {
+            it.volume = 1f
+            fxs[it]?.neutral()
+            it.setPlaybackSpeed(1f)
         }
-        val beat = if (a.confident) a.beatLenMs else 0f
-        val beats = when (style) {
-            MixStyle.BLEND, MixStyle.RISE -> 16
-            else -> 8
-        }
-        val want = (if (beat > 0f) beat * beats else if (beats == 16) 10000f else 6000f).toLong().coerceIn(3000L, 20000L)
-
-        // Start at the outro if it's about the right place, otherwise just before the end.
-        var start = end - want
-        if (a.outroStartMs in (end - want * 3 / 2)..(end - want / 2)) start = a.outroStartMs
-        if (beat > 0f) {
-            // snap to the bar (4 beats), so phrases line up
-            val bar = beat * 4
-            start = (a.beatMs + Math.round((start - a.beatMs) / bar) * bar).toLong()
-            while (end - start < 2500) start -= bar.toLong()
-        }
-        if (start < 20_000 || start < duration / 3) return null
-
-        var nextStart = b.startMs
-        if (b.confident) {
-            val nb = b.beatLenMs
-            nextStart = (b.beatMs + ceil((b.startMs - b.beatMs) / nb) * nb).toLong()
-        }
-        return Plan(curId, start, end - start, style, nextStart.coerceAtLeast(0L), speed ?: 1f, beat)
+        disarm()
     }
 
-    /** Speed for the next track so both play at the same tempo, or null if they're too far apart. */
-    private fun tempoMatch(a: TrackInfo, b: TrackInfo): Float? {
-        if (!a.confident || !b.confident) return null
-        return listOf(b.bpm, b.bpm * 2, b.bpm / 2)
-            .map { a.bpm / it }
-            .filter { abs(it - 1f) <= 0.08f }
-            .minByOrNull { abs(it - 1f) }
+    /** Editor's "listen": jump to a few seconds before the transition of [fromId] and play. */
+    private fun previewMix(fromId: String, atMs: Long) {
+        abortTransition()
+        val p = session?.player as? ExoPlayer ?: return
+        val idx = (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == fromId } ?: return
+        p.seekTo(idx, atMs.coerceAtLeast(0L))
+        p.play()
     }
 
     /** Loads the next track a few seconds early, paused and silent, so it starts exactly on time. */
-    private fun arm(old: ExoPlayer, plan: Plan) {
+    private fun arm(old: ExoPlayer, plan: MixPlan) {
         val next = newPlayer()
         val items = (0 until old.mediaItemCount).map { old.getMediaItemAt(it) }
         next.setMediaItems(items, old.nextMediaItemIndex, plan.nextStart)
@@ -350,7 +321,7 @@ class PlaybackService : MediaSessionService() {
      * Two players at once: the new one starts the next track and becomes the session player
      * (notification, app UI follow it), the old one goes out underneath with the chosen effect.
      */
-    private fun startTransition(old: ExoPlayer, plan: Plan) {
+    private fun startTransition(old: ExoPlayer, plan: MixPlan) {
         var next = armed
         val wanted = if (old.hasNextMediaItem()) old.getMediaItemAt(old.nextMediaItemIndex).mediaId else null
         if (next == null || armedPlan !== plan || next.currentMediaItem?.mediaId != wanted) {
@@ -411,7 +382,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     /** Volumes and effects of both tracks at moment [t] (0 = start of the transition, 1 = end). */
-    private fun applyCurve(style: MixStyle, t: Float, plan: Plan, old: ExoPlayer, next: ExoPlayer, fxOld: MixFx?, fxNew: MixFx?) {
+    private fun applyCurve(style: MixStyle, t: Float, plan: MixPlan, old: ExoPlayer, next: ExoPlayer, fxOld: MixFx?, fxNew: MixFx?) {
         fun ramp(from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
         fun up(x: Float) = sin(x * PI / 2).toFloat()
         fun down(x: Float) = cos(x * PI / 2).toFloat()
@@ -419,6 +390,17 @@ class PlaybackService : MediaSessionService() {
         fun sweep(x: Float, min: Float, max: Float) = if (x <= 0.01f) 0f else min * (max / min).pow(x)
 
         when (style) {
+            MixStyle.CUSTOM -> {
+                // lines drawn in the editor; read live, so tweaks are heard during the preview
+                val e = MixEdits.effective(plan.itemId, plan.nextId) ?: MixEdit(style = MixStyle.CUSTOM)
+                fun v(new: Boolean, p: MixParam) = MixCurves.valueAt(e.curve(new, p), t).coerceIn(0f, 1f)
+                old.volume = v(false, MixParam.VOLUME)
+                next.volume = v(true, MixParam.VOLUME)
+                fxOld?.bassDb = shelfDb(v(false, MixParam.BASS))
+                fxOld?.highsDb = shelfDb(v(false, MixParam.HIGHS))
+                fxNew?.bassDb = shelfDb(v(true, MixParam.BASS))
+                fxNew?.highsDb = shelfDb(v(true, MixParam.HIGHS))
+            }
             MixStyle.FADE, MixStyle.AUTO -> {
                 // equal-power curve: loudness stays even in the middle
                 next.volume = up(t)
@@ -454,6 +436,10 @@ class PlaybackService : MediaSessionService() {
             }
         }
     }
+
+    /** Line value 0..1 -> EQ gain: 1 = untouched, 0 = practically gone (-40 dB). */
+    private fun shelfDb(v: Float): Float =
+        if (v >= 0.995f) 0f else (20f * log10(v.coerceAtLeast(0.01f))).coerceAtLeast(-40f)
 
     /** Current shuffled play order of [p], so the new player continues the same shuffle. */
     private fun shuffleOrderOf(p: ExoPlayer): IntArray {
@@ -534,6 +520,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        MixControl.preview = null
+        MixControl.stop = null
         scope.cancel()
         disarm()
         fadingOut?.release()

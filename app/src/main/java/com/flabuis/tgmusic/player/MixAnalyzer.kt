@@ -85,6 +85,19 @@ data class TrackInfo(
     }
 }
 
+/** Loudness picture of a whole track for the editor: [fps] values per second, 0..255. */
+class Wave(val fps: Float, val full: ByteArray, val bass: ByteArray) {
+    /** 0..1 at [ms] (0 outside the track). */
+    fun full(ms: Float): Float = at(full, ms)
+    fun bass(ms: Float): Float = at(bass, ms)
+    private fun at(a: ByteArray, ms: Float): Float {
+        val i = (ms / 1000f * fps).toInt()
+        return if (i in a.indices) (a[i].toInt() and 0xFF) / 255f else 0f
+    }
+}
+
+internal class Analysis(val info: TrackInfo, val wave: Wave)
+
 /**
  * Listens to a whole track once (decodes it to sound, without playing) and works out the
  * tempo, where the beats are, the key, and where the intro and outro are. The result is
@@ -93,9 +106,13 @@ data class TrackInfo(
  */
 object MixAnalyzer {
     private const val TAG = "MixAnalyzer"
-    private const val VERSION = 1
+    private const val VERSION = 2 // 2: + waveforms for the editor
 
     private lateinit var cacheFile: File
+    private lateinit var waveDir: File
+    private val waves = object : LinkedHashMap<String, Wave>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Wave>?) = size > 6
+    }
     private val _infos = MutableStateFlow<Map<String, TrackInfo>>(emptyMap())
     /** mediaId -> analysis, for the UI (BPM and key under the title). */
     val infos: StateFlow<Map<String, TrackInfo>> = _infos
@@ -113,6 +130,7 @@ object MixAnalyzer {
 
     fun init(context: Context) {
         cacheFile = File(context.filesDir, "mix_analysis.json")
+        waveDir = File(context.filesDir, "mix_wave").apply { mkdirs() }
         scope.launch { load() }
     }
 
@@ -132,9 +150,10 @@ object MixAnalyzer {
             try {
                 val path = waitForFile(fileId, prefetch)
                 if (path != null) {
-                    val info = withContext(worker) { analyze(path) }
-                    if (info != null) {
-                        _infos.value = _infos.value + (mediaId to info)
+                    val res = withContext(worker) { analyze(path) }
+                    if (res != null) {
+                        saveWave(mediaId, res.wave)
+                        _infos.value = _infos.value + (mediaId to res.info)
                         save()
                     } else synchronized(this@MixAnalyzer) { failed += mediaId }
                 }
@@ -161,6 +180,45 @@ object MixAnalyzer {
             delay(2000)
         }
         return null
+    }
+
+    // ---------- Waveforms ----------
+
+    private fun waveFile(mediaId: String) = File(waveDir, mediaId.replace(Regex("[^0-9A-Za-z_-]"), "_") + ".bin")
+
+    private fun saveWave(mediaId: String, w: Wave) {
+        try {
+            java.io.DataOutputStream(waveFile(mediaId).outputStream().buffered()).use {
+                it.writeFloat(w.fps)
+                it.writeInt(w.full.size)
+                it.write(w.full)
+                it.write(w.bass)
+            }
+            synchronized(waves) { waves[mediaId] = w }
+        } catch (e: Exception) {
+            Log.w(TAG, "wave save failed", e)
+        }
+    }
+
+    /** Waveform of an analysed track, or null if there's none yet. */
+    suspend fun wave(mediaId: String): Wave? {
+        synchronized(waves) { waves[mediaId] }?.let { return it }
+        if (!::waveDir.isInitialized) return null
+        return withContext(Dispatchers.IO) {
+            try {
+                val f = waveFile(mediaId)
+                if (!f.exists()) return@withContext null
+                java.io.DataInputStream(f.inputStream().buffered()).use {
+                    val fps = it.readFloat()
+                    val n = it.readInt()
+                    val full = ByteArray(n).also { a -> it.readFully(a) }
+                    val bass = ByteArray(n).also { a -> it.readFully(a) }
+                    Wave(fps, full, bass).also { w -> synchronized(waves) { waves[mediaId] = w } }
+                }
+            } catch (e: Exception) {
+                null
+            }
+        }
     }
 
     // ---------- Cache ----------
@@ -218,7 +276,7 @@ object MixAnalyzer {
     // ---------- Analysis ----------
 
     /** Decodes the file and feeds the sound to [Features], chunk by chunk (nothing big in memory). */
-    private suspend fun analyze(path: String): TrackInfo? {
+    private suspend fun analyze(path: String): Analysis? {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -383,7 +441,7 @@ private class Features(inputRate: Int) {
         }
     }
 
-    fun result(): TrackInfo? {
+    fun result(): Analysis? {
         val n = env.size
         if (n < fps * 20) return null // shorter than 20 s: nothing to mix
         val e = env.toArray()
@@ -464,7 +522,7 @@ private class Features(inputRate: Int) {
             while (bpm >= 170f) bpm /= 2f
         }
 
-        return TrackInfo(
+        val info = TrackInfo(
             bpm = bpm,
             confidence = conf,
             beatMs = beatMs,
@@ -474,6 +532,19 @@ private class Features(inputRate: Int) {
             endMs = ms(last + 1f),
             key = detectKey(),
         )
+        return Analysis(info, makeWave(e, b))
+    }
+
+    /** ~21 values per second, each the loudest of 2 frames, scaled to the track's own peak. */
+    private fun makeWave(e: FloatArray, b: FloatArray): Wave {
+        val n = e.size / 2
+        val full = FloatArray(n) { max(e[it * 2], e[it * 2 + 1]) }
+        val bass = FloatArray(n) { max(b[it * 2], b[it * 2 + 1]) }
+        fun bytes(a: FloatArray): ByteArray {
+            val peak = (a.maxOrNull() ?: 0f).coerceAtLeast(1e-6f)
+            return ByteArray(a.size) { (sqrt(a[it] / peak) * 255f).toInt().coerceIn(0, 255).toByte() }
+        }
+        return Wave(fps / 2f, bytes(full), bytes(bass))
     }
 
     /** Compares the notes heard with typical major / minor key profiles (Krumhansl). */

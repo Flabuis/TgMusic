@@ -164,6 +164,7 @@ private sealed interface Screen {
     data object NowPlaying : Screen
     data object Settings : Screen
     data object Lyrics : Screen
+    data class MixEditor(val pair: MixPair) : Screen
     data object Equalizer : Screen
     data object AnimeHome : Screen
     data class AnimePage(val result: AnimeResult, val resume: WatchEntry?) : Screen
@@ -209,7 +210,12 @@ fun MainApp() {
                 Screen.Picker -> PickerScreen(onDone = pop)
                 is Screen.Playlist -> PlaylistScreen(screen.channel, onBack = pop, onAdd = { push(Screen.AddMusic(screen.channel)) })
                 is Screen.AddMusic -> AddMusicScreen(screen.channel, onBack = pop)
-                Screen.NowPlaying -> NowPlayingScreen(onClose = pop, onLyrics = { push(Screen.Lyrics) })
+                Screen.NowPlaying -> NowPlayingScreen(
+                    onClose = pop,
+                    onLyrics = { push(Screen.Lyrics) },
+                    onMix = { push(Screen.MixEditor(it)) },
+                )
+                is Screen.MixEditor -> MixEditorScreen(screen.pair, onBack = pop)
                 Screen.Settings -> SettingsScreen(onBack = pop, onOpenAnime = { push(Screen.AnimeHome) }, onOpenEq = { push(Screen.Equalizer) })
                 Screen.Equalizer -> EqualizerScreen(onBack = pop)
                 Screen.Lyrics -> LyricsScreen(onClose = pop)
@@ -1240,7 +1246,7 @@ private fun PlayPauseButton(isPlaying: Boolean, isBuffering: Boolean, size: Int)
 }
 
 @Composable
-private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit) {
+private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit, onMix: (MixPair) -> Unit) {
     val s by PlayerConnection.state.collectAsState()
 
     LaunchedEffect(s.hasMedia) { if (!s.hasMedia) onClose() }
@@ -1280,6 +1286,21 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit) {
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelLargeEmphasized,
                 )
+                val mixOn by Settings.mixOn.collectAsState()
+                val nextId = s.nextMediaId
+                val curId = s.mediaId
+                if (mixOn && nextId != null && curId != null) {
+                    IconButton(
+                        onClick = {
+                            onMix(MixPair(
+                                fromId = curId, fromTitle = s.title, fromArtist = s.artist,
+                                fromCover = s.coverSmall, fromDuration = s.durationMs,
+                                toId = nextId, toTitle = s.nextTitle, toArtist = s.nextArtist, toCover = s.nextCover,
+                            ))
+                        },
+                        shapes = IconButtonDefaults.shapes(),
+                    ) { Icon(AppIcons.Tune, "Переход к следующему треку") }
+                }
                 IconButton(onClick = onLyrics, shapes = IconButtonDefaults.shapes()) {
                     Icon(AppIcons.Lyrics, "Текст песни")
                 }

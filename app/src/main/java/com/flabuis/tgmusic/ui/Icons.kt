@@ -14,6 +14,11 @@ object AppIcons {
     ).addPath(pathData = addPathNodes(path), fill = SolidColor(Color.Black)).build()
 
     val Play = icon("Play", "M8,5v14l11,-7z")
+    val Stop = icon("Stop", "M6,6h12v12H6z")
+    val Tune = icon(
+        "Tune",
+        "M3,17v2h6v-2H3zM3,5v2h10V5H3zM13,21v-2h8v-2h-8v-2h-2v6h2zM7,9v2H3v2h4v2h2V9H7zM21,13v-2H11v2h10zM15,9h2V7h4V5h-4V3h-2v6z"
+    )
     val Pause = icon("Pause", "M6,19h4V5H6v14zM14,5v14h4V5h-4z")
     val Next = icon("Next", "M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z")
     val Previous = icon("Previous", "M6,6h2v12H6zM9.5,12l8.5,6V6z")

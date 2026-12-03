@@ -9,6 +9,7 @@ import com.flabuis.tgmusic.data.Equalizer
 import com.flabuis.tgmusic.data.Library
 import com.flabuis.tgmusic.data.Lyrics
 import com.flabuis.tgmusic.data.Settings
+import com.flabuis.tgmusic.data.MixEdits
 import com.flabuis.tgmusic.data.Updater
 import com.flabuis.tgmusic.player.MixAnalyzer
 import kotlinx.coroutines.MainScope
@@ -25,6 +26,7 @@ class TgMusicApp : Application() {
         AnimeHistory.init(this)
         Settings.init(this)
         MixAnalyzer.init(this)
+        MixEdits.init(this)
         Access.init(this)
         Updater.init(this)
         Td.init(this)

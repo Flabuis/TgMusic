@@ -394,7 +394,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
                 }
                 if (mixOn) {
                     val mixStyle by Settings.mixStyle.collectAsState()
-                    MixStyle.entries.forEach { st ->
+                    MixStyle.entries.filter { it != MixStyle.CUSTOM }.forEach { st ->
                         Row(
                             Modifier.fillMaxWidth()
                                 .clickable { Settings.setMixStyle(st) }
