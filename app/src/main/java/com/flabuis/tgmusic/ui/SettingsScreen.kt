@@ -203,6 +203,26 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
 
             Spacer(Modifier.height(16.dp))
 
+            val coverBeat by Settings.coverBeat.collectAsState()
+            Section("Обложка под бит") {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { Settings.setCoverBeat(!coverBeat) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Обложка в плеере пружинит в такт басам, как кнопки плеера.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = coverBeat, onCheckedChange = { Settings.setCoverBeat(it) })
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
             val live by Settings.liveBackground.collectAsState()
             Section("Живой фон") {
                 Row(

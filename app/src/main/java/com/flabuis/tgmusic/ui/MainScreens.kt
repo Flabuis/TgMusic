@@ -121,6 +121,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -1250,6 +1252,8 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit) {
         label = "coverScale",
     )
     val coverCorner by animateDpAsState(if (s.isPlaying) 36.dp else 64.dp, spring(dampingRatio = 0.6f), label = "coverCorner")
+    val coverBeat by Settings.coverBeat.collectAsState()
+    val coverBounce = rememberBounce(coverBeat && s.isPlaying)
 
     val live by Settings.liveBackground.collectAsState()
     val palette = rememberCoverPalette(
@@ -1285,7 +1289,13 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit) {
                 Modifier.weight(1f, fill = false)
                     .aspectRatio(1f, matchHeightConstraintsFirst = true)
                     .align(Alignment.CenterHorizontally)
-                    .scale(coverScale),
+                    .scale(coverScale)
+                    .graphicsLayer {
+                        // read only here: each beat just redraws the layer, nothing recomposes
+                        val b = 1f + coverBounce.value * 0.06f
+                        scaleX = b
+                        scaleY = b
+                    },
             ) {
                 AnimatedContent(
                     targetState = s,
@@ -1630,4 +1640,42 @@ fun HideAppBackgroundWhileOpen(afterMs: Long) {
             AppBackground.covered--
         }
     }
+}
+
+/**
+ * Bass hits passed through a real spring (weight on a spring): on each kick it jumps up,
+ * overshoots a little and settles. 0 when [enabled] is false. Updated every frame, so read
+ * it only inside graphicsLayer / draw blocks.
+ */
+@Composable
+private fun rememberBounce(enabled: Boolean): State<Float> {
+    val value = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(enabled) {
+        var x = value.floatValue
+        var v = 0f
+        var last = 0L
+        val k = 420f // stiffness
+        val c = 2f * 0.32f * kotlin.math.sqrt(k) // damping (< 1 = bouncy)
+        while (true) {
+            withFrameNanos { now ->
+                val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
+                last = now
+                val target = if (enabled) LiveClock.bass else 0f
+                // small steps so the spring stays stable on slow frames
+                var left = dt
+                while (left > 0f) {
+                    val h = minOf(left, 0.008f)
+                    v += (k * (target - x) - c * v) * h
+                    x += v * h
+                    left -= h
+                }
+                value.floatValue = x.coerceIn(-0.3f, 1.3f)
+            }
+            if (!enabled && kotlin.math.abs(x) < 0.001f && kotlin.math.abs(v) < 0.001f) {
+                value.floatValue = 0f
+                break
+            }
+        }
+    }
+    return value
 }

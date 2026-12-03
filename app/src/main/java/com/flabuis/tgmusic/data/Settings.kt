@@ -64,6 +64,11 @@ object Settings {
         prefs().edit().putBoolean("live_bg", on).apply()
     }
 
+    private val _coverBeat = MutableStateFlow(true)
+    /** Cover in the player bounces to the beat, like the player buttons. */
+    val coverBeat: StateFlow<Boolean> = _coverBeat
+    fun setCoverBeat(on: Boolean) { _coverBeat.value = on; prefs().edit().putBoolean("cover_beat", on).apply() }
+
     private val _liveStyle = MutableStateFlow(LiveStyle.GLOW)
     val liveStyle: StateFlow<LiveStyle> = _liveStyle
 
@@ -134,6 +139,7 @@ object Settings {
         val mix = prefs().getString("mix_style", null)
         _mixStyle.value = MixStyle.entries.firstOrNull { it.name == mix } ?: MixStyle.AUTO
         _liveBackground.value = prefs().getBoolean("live_bg", true)
+        _coverBeat.value = prefs().getBoolean("cover_beat", true)
         val style = prefs().getString("live_style", null)
         _liveStyle.value = LiveStyle.entries.firstOrNull { it.name == style } ?: LiveStyle.GLOW
         val saved = prefs().getString("theme", null)
