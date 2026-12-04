@@ -151,6 +151,24 @@ object PlayerConnection {
     fun next() = withController { direction = 1; it.seekToNextMediaItem() }
     fun previous() = withController { direction = -1; it.seekToPrevious() }
 
+    /** Swipe on the mini player: straight to the next track. False if there's none. */
+    fun swipeNext(): Boolean {
+        val c = controller ?: return false
+        if (!c.hasNextMediaItem()) return false
+        direction = 1
+        c.seekToNextMediaItem()
+        return true
+    }
+
+    /** Swipe back: the previous track itself (not "restart this one", like the button does). */
+    fun swipePrevious(): Boolean {
+        val c = controller ?: return false
+        if (!c.hasPreviousMediaItem()) return false
+        direction = -1
+        c.seekToPreviousMediaItem()
+        return true
+    }
+
     fun isInQueue(mediaId: String): Boolean {
         val c = controller ?: return false
         return (0 until c.mediaItemCount).any { c.getMediaItemAt(it).mediaId == mediaId }

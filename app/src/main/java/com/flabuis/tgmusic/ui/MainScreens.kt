@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -1170,6 +1172,9 @@ private fun MiniPlayer(onOpen: () -> Unit) {
     // Position is read only inside the progress lambda: the bar redraws, the mini player doesn't recompose.
     val posState = rememberPosition()
     val duration = s.durationMs
+    // swipe left = next track, right = previous; the track follows the finger and springs back
+    var swipe by remember { mutableFloatStateOf(0f) }
+    val swipeScope = rememberCoroutineScope()
 
     Surface(
         shape = RoundedCornerShape(28.dp),
@@ -1177,13 +1182,51 @@ private fun MiniPlayer(onOpen: () -> Unit) {
         shadowElevation = 6.dp,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Column(Modifier.clickable(onClick = onOpen).padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 8.dp)) {
+        Column(
+            Modifier
+                .pointerInput(Unit) {
+                    val threshold = 64.dp.toPx()
+                    val tracker = VelocityTracker()
+                    detectHorizontalDragGestures(
+                        onDragStart = { tracker.resetTracking() },
+                        onDragEnd = {
+                            val v = tracker.calculateVelocity().x
+                            val from = swipe
+                            if (from < -threshold || v < -1500f) PlayerConnection.swipeNext()
+                            else if (from > threshold || v > 1500f) PlayerConnection.swipePrevious()
+                            swipeScope.launch {
+                                animate(from, 0f, initialVelocity = v, animationSpec = spring(dampingRatio = 0.55f, stiffness = 380f)) { x, _ ->
+                                    swipe = x
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            swipeScope.launch {
+                                animate(swipe, 0f, animationSpec = spring(dampingRatio = 0.55f, stiffness = 380f)) { x, _ -> swipe = x }
+                            }
+                        },
+                        onHorizontalDrag = { change, dx ->
+                            change.consume()
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            // past the threshold it gets heavier, like a rubber band
+                            val heavy = kotlin.math.abs(swipe) > threshold
+                            swipe += dx * (if (heavy) 0.45f else 1f)
+                        },
+                    )
+                }
+                .clickable(onClick = onOpen)
+                .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 8.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AnimatedContent(
                     targetState = s,
                     contentKey = { it.mediaId },
                     transitionSpec = { trackChange() },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).graphicsLayer {
+                        translationX = swipe
+                        alpha = 1f - (kotlin.math.abs(swipe) / size.width).coerceIn(0f, 0.6f)
+                        rotationZ = swipe / size.width * 4f
+                    },
                     label = "miniTrack",
                 ) { st ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
