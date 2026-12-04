@@ -147,8 +147,8 @@ fun MixEditorScreen(start: MixPair, onBack: () -> Unit) {
     val a = infos[pair.fromId]
     val b = infos[pair.toId]
     LaunchedEffect(pair.toId) {
-        MixAnalyzer.request(pair.fromId, prefetch = true)
-        MixAnalyzer.request(pair.toId, prefetch = true)
+        MixAnalyzer.request(pair.fromId, prefetch = true, urgent = true)
+        MixAnalyzer.request(pair.toId, prefetch = true, urgent = true)
     }
     val waveA by produceState<Wave?>(null, a) { if (a != null) value = MixAnalyzer.wave(pair.fromId) }
     val waveB by produceState<Wave?>(null, b) { if (b != null) value = MixAnalyzer.wave(pair.toId) }
@@ -207,8 +207,18 @@ fun MixEditorScreen(start: MixPair, onBack: () -> Unit) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         LoadingIndicator()
                         Spacer(Modifier.height(12.dp))
+                        val failed by MixAnalyzer.failed.collectAsState()
+                        val bad = listOfNotNull(
+                            pair.fromTitle.takeIf { a == null && pair.fromId in failed },
+                            pair.toTitle.takeIf { b == null && pair.toId in failed },
+                        )
+                        val waiting = listOfNotNull(
+                            pair.fromTitle.takeIf { a == null && pair.fromId !in failed },
+                            pair.toTitle.takeIf { b == null && pair.toId !in failed },
+                        )
                         Text(
-                            "Разбираю треки: темп, биты, тональность.\nОба трека должны скачаться, это быстро.",
+                            if (bad.isNotEmpty()) "Не получилось разобрать: ${bad.joinToString(", ")}. Попробуй выбрать другой трек."
+                            else "Разбираю: ${waiting.joinToString(", ")}.\nТемп, биты, тональность. Если трек не скачан, сначала скачаю.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(horizontal = 32.dp),

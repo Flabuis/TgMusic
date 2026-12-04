@@ -118,7 +118,13 @@ object MixAnalyzer {
     val infos: StateFlow<Map<String, TrackInfo>> = _infos
 
     private val busy = HashSet<String>()
-    private val failed = HashSet<String>()
+    private val _failed = MutableStateFlow<Set<String>>(emptySet())
+    /** Tracks that couldn't be analysed (broken file, too short...). */
+    val failed: StateFlow<Set<String>> = _failed
+    /** Someone is waiting on screen for these (the editor): fast lane. */
+    private val urgentIds = HashSet<String>()
+    /** Downloads we started ourselves (safe to bump their priority). */
+    private val ours = HashSet<Int>()
 
     private val worker = Executors.newSingleThreadExecutor { r ->
         Thread({
@@ -139,45 +145,73 @@ object MixAnalyzer {
     /**
      * Analyse the track when it's on the phone. [prefetch] = also download it quietly
      * (for the next track; the current one is being downloaded by the player anyway).
+     * [urgent] = the editor is open and waiting: download it right away and analyse at
+     * normal speed instead of the quiet background lane.
      */
     @Synchronized
-    fun request(mediaId: String, prefetch: Boolean) {
+    fun request(mediaId: String, prefetch: Boolean, urgent: Boolean = false) {
         if (!::cacheFile.isInitialized) return
-        if (mediaId in _infos.value || mediaId in busy || mediaId in failed) return
+        if (mediaId in _infos.value) return
+        if (urgent) {
+            urgentIds += mediaId
+            // one more try for a track that failed before
+            if (mediaId in _failed.value) _failed.value = _failed.value - mediaId
+        }
+        if (mediaId in busy || mediaId in _failed.value) return
         val fileId = mediaId.substringAfterLast('_').toIntOrNull() ?: return
         busy += mediaId
         scope.launch {
             try {
-                val path = waitForFile(fileId, prefetch)
+                val path = waitForFile(mediaId, fileId, prefetch)
                 if (path != null) {
-                    val res = withContext(worker) { analyze(path) }
+                    val fast = isUrgent(mediaId)
+                    val res = withContext(if (fast) Dispatchers.Default else worker) { analyze(path, gentle = !fast) }
                     if (res != null) {
                         saveWave(mediaId, res.wave)
                         _infos.value = _infos.value + (mediaId to res.info)
                         save()
-                    } else synchronized(this@MixAnalyzer) { failed += mediaId }
+                    } else markFailed(mediaId)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "analysis failed for $mediaId", e)
-                synchronized(this@MixAnalyzer) { failed += mediaId }
+                markFailed(mediaId)
             } finally {
-                synchronized(this@MixAnalyzer) { busy -= mediaId }
+                synchronized(this@MixAnalyzer) {
+                    busy -= mediaId
+                    urgentIds -= mediaId
+                }
             }
         }
     }
 
+    @Synchronized private fun isUrgent(id: String) = id in urgentIds
+    @Synchronized private fun markFailed(id: String) { _failed.value = _failed.value + id }
+
     /** Waits (up to 10 min) until the file is fully downloaded; returns its path. */
-    private suspend fun waitForFile(fileId: Int, prefetch: Boolean): String? {
-        repeat(300) {
+    private suspend fun waitForFile(mediaId: String, fileId: Int, prefetch: Boolean): String? {
+        var bumped = false
+        repeat(1200) {
+            val fast = isUrgent(mediaId)
             val f = try { Td.send(TdApi.GetFile(fileId)) } catch (e: Exception) { null }
             if (f != null) {
                 if (f.local.isDownloadingCompleted && f.local.path.isNotEmpty()) return f.local.path
-                // Priority 1 = lowest: never slows down the track that is playing.
-                if (prefetch && !f.local.isDownloadingActive) {
-                    Td.sendAsync(TdApi.DownloadFile(fileId, 1, 0, 0, false))
+                val active = f.local.isDownloadingActive
+                when {
+                    // nobody downloads it: start (quietly, or fast if the editor waits)
+                    !active && (prefetch || fast) -> {
+                        Td.sendAsync(TdApi.DownloadFile(fileId, if (fast) 24 else 4, 0, 0, false))
+                        synchronized(this) { ours += fileId }
+                        bumped = fast
+                    }
+                    // our own quiet download, but now the editor waits: speed it up.
+                    // (A download started by the player is left alone, it's streaming.)
+                    active && fast && !bumped && synchronized(this) { fileId in ours } -> {
+                        Td.sendAsync(TdApi.DownloadFile(fileId, 24, 0, 0, false))
+                        bumped = true
+                    }
                 }
             }
-            delay(2000)
+            delay(if (fast) 500 else 2000)
         }
         return null
     }
@@ -276,7 +310,7 @@ object MixAnalyzer {
     // ---------- Analysis ----------
 
     /** Decodes the file and feeds the sound to [Features], chunk by chunk (nothing big in memory). */
-    private suspend fun analyze(path: String): Analysis? {
+    private suspend fun analyze(path: String, gentle: Boolean): Analysis? {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -349,7 +383,7 @@ object MixAnalyzer {
                     // let the rest of the phone breathe
                     if (++chunks % 64 == 0) {
                         coroutineContext.ensureActive()
-                        Thread.sleep(2)
+                        if (gentle) Thread.sleep(2)
                     }
                 }
             }
