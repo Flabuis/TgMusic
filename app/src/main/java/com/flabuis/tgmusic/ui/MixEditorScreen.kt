@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,6 +39,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -64,6 +70,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.flabuis.tgmusic.data.Downloads
+import com.flabuis.tgmusic.data.Library
 import com.flabuis.tgmusic.data.MixCurves
 import com.flabuis.tgmusic.data.MixEdit
 import com.flabuis.tgmusic.data.MixEdits
@@ -71,6 +79,7 @@ import com.flabuis.tgmusic.data.MixParam
 import com.flabuis.tgmusic.data.MixStyle
 import com.flabuis.tgmusic.data.Pt
 import com.flabuis.tgmusic.data.Settings
+import com.flabuis.tgmusic.data.Track
 import com.flabuis.tgmusic.player.MixAnalyzer
 import com.flabuis.tgmusic.player.MixControl
 import com.flabuis.tgmusic.player.MixPlan
@@ -117,11 +126,27 @@ private const val PAD = 0.25f
  * transition, drag the points to reshape a line. "▶" plays it; changes are heard live.
  */
 @Composable
-fun MixEditorScreen(pair: MixPair, onBack: () -> Unit) {
+fun MixEditorScreen(start: MixPair, onBack: () -> Unit) {
+    // the second track can be swapped for any downloaded one
+    var pair by remember { mutableStateOf(start) }
+    var picking by remember { mutableStateOf(false) }
+    val ui by PlayerConnection.state.collectAsState()
+    if (picking) {
+        MixTrackPicker(
+            exclude = pair.fromId,
+            onDismiss = { picking = false },
+            onPick = { t ->
+                picking = false
+                // so the transition really plays: the chosen track goes next in the queue
+                if (ui.nextMediaId != t.mediaId) PlayerConnection.playNext(t)
+                pair = pair.copy(toId = t.mediaId, toTitle = t.title, toArtist = t.artist, toCover = t.coverSmall)
+            },
+        )
+    }
     val infos by MixAnalyzer.infos.collectAsState()
     val a = infos[pair.fromId]
     val b = infos[pair.toId]
-    LaunchedEffect(Unit) {
+    LaunchedEffect(pair.toId) {
         MixAnalyzer.request(pair.fromId, prefetch = true)
         MixAnalyzer.request(pair.toId, prefetch = true)
     }
@@ -130,9 +155,9 @@ fun MixEditorScreen(pair: MixPair, onBack: () -> Unit) {
 
     val savedEdits by MixEdits.saved.collectAsState()
     val saved = savedEdits["${pair.fromId}>${pair.toId}"]
-    var edit by remember { mutableStateOf(saved ?: MixEdit()) }
+    var edit by remember(pair.toId) { mutableStateOf(saved ?: MixEdit()) }
     // the player hears the unsaved version while the editor is open
-    LaunchedEffect(edit) { MixEdits.draft = Triple(pair.fromId, pair.toId, edit) }
+    LaunchedEffect(edit, pair.toId) { MixEdits.draft = Triple(pair.fromId, pair.toId, edit) }
     DisposableEffect(Unit) { onDispose { MixEdits.draft = null } }
 
     val globalStyle by Settings.mixStyle.collectAsState()
@@ -183,9 +208,9 @@ fun MixEditorScreen(pair: MixPair, onBack: () -> Unit) {
                 plan == null -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                     Text("Трек слишком короткий для перехода", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                else -> WaveEditor(pair, plan, waveA, waveB, edit, param, onEdit = { edit = it })
+                else -> key(pair.toId) { WaveEditor(pair, plan, waveA, waveB, edit, param, onEdit = { edit = it }) }
             }
-            TrackRow(pair.toTitle, pair.toArtist, pair.toCover, b, b?.endMs ?: 0L)
+            TrackRow(pair.toTitle, pair.toArtist, pair.toCover, b, b?.endMs ?: 0L, onClick = { picking = true })
 
             if (plan != null) {
                 Spacer(Modifier.height(8.dp))
@@ -250,9 +275,18 @@ private fun shownCurves(edit: MixEdit, plan: MixPlan): Map<String, List<Pt>> =
     if (edit.style == MixStyle.CUSTOM) MixCurves.of(MixStyle.FADE) + edit.curves else MixCurves.of(plan.style)
 
 @Composable
-private fun TrackRow(title: String, artist: String, cover: Int?, info: TrackInfo?, durationMs: Long) {
+private fun TrackRow(
+    title: String,
+    artist: String,
+    cover: Int?,
+    info: TrackInfo?,
+    durationMs: Long,
+    onClick: (() -> Unit)? = null,
+) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TdImage(cover, null, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))) {
@@ -262,7 +296,7 @@ private fun TrackRow(title: String, artist: String, cover: Int?, info: TrackInfo
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                artist,
+                if (onClick != null) "$artist · сменить ▾" else artist,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -556,5 +590,82 @@ private fun DrawScope.drawWave(g: Geometry, wave: Wave?, new: Boolean, timeAt: (
         val core = minOf(full, bass) * 0.35f
         drawLine(WaveCore.copy(alpha = alpha), Offset(x, c - core * half), Offset(x, c + core * half), strokeWidth = sw)
         x += step
+    }
+}
+
+/** All downloaded tracks from the user's groups, with search: pick the one to mix into. */
+@Composable
+private fun MixTrackPicker(exclude: String, onDismiss: () -> Unit, onPick: (Track) -> Unit) {
+    val channels by Library.selected.collectAsState()
+    val done by Downloads.done.collectAsState()
+    val infos by MixAnalyzer.infos.collectAsState()
+    val all by produceState<List<Track>?>(null, channels) {
+        val list = channels.flatMap { ch ->
+            Library.cachedTracks(ch.id) ?: try { Library.loadTracks(ch.id) } catch (e: Exception) { emptyList() }
+        }.distinctBy { it.fileId }
+        list.forEach { Downloads.check(it.fileId) }
+        value = list
+    }
+    var query by remember { mutableStateOf("") }
+    val shown = remember(all, done, query) {
+        val q = query.trim().lowercase()
+        all.orEmpty().filter {
+            it.fileId in done && it.mediaId != exclude &&
+                (q.isEmpty() || it.title.lowercase().contains(q) || it.artist.lowercase().contains(q))
+        }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text(
+            "С каким треком свести",
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Поиск по скачанным") },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        when {
+            all == null -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
+            shown.isEmpty() -> Text(
+                if (query.isBlank()) "Скачанных треков нет. Скачай группу целиком или послушай треки, они сохраняются."
+                else "Ничего не нашлось",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(24.dp),
+            )
+            else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+                items(shown, key = { it.mediaId }) { t ->
+                    val info = infos[t.mediaId]
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onPick(t) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TdImage(t.coverSmall, t.mini, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))) {
+                            LetterCover(t.title, Modifier.fillMaxSize(), small = true)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (info != null && info.bpm > 0f) {
+                            Text(
+                                "${(info.bpm + 0.5f).toInt()} · ${info.camelot}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
     }
 }
