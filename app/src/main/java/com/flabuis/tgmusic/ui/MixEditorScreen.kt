@@ -172,12 +172,22 @@ fun MixEditorScreen(start: MixPair, onBack: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) { Icon(AppIcons.Close, "Закрыть") }
-            Text("Переход", style = MaterialTheme.typography.titleLargeEmphasized, modifier = Modifier.weight(1f))
+            Text(
+                "Переход",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
             if (saved != null || edit != MixEdit()) {
-                TextButton(onClick = {
-                    edit = MixEdit()
-                    MixEdits.remove(pair.fromId, pair.toId)
-                }) { Text("Сбросить") }
+                IconButton(
+                    onClick = {
+                        edit = MixEdit()
+                        MixEdits.remove(pair.fromId, pair.toId)
+                    },
+                    shapes = IconButtonDefaults.shapes(),
+                ) { Icon(AppIcons.Undo, "Сбросить") }
             }
             Button(
                 onClick = {
@@ -410,7 +420,7 @@ private fun WaveEditor(
     val handleColor = MaterialTheme.colorScheme.surface
     val windowColor = MaterialTheme.colorScheme.surfaceContainerHigh
 
-    Box(Modifier.fillMaxWidth().height(360.dp)) {
+    Box(Modifier.fillMaxWidth().height(372.dp)) {
         Canvas(
             Modifier.fillMaxSize().pointerInput(Unit) {
                 var drag: Pair<Boolean, Int>? = null
@@ -511,18 +521,24 @@ private fun WaveEditor(
             }
         }
 
+        var barsMenu by remember { mutableStateOf(false) }
+        // play button and length sit under the waves, so they never cover the points
+        Row(
+            Modifier.align(Alignment.BottomCenter),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
         FilledTonalIconButton(
             onClick = {
                 if (previewing) MixControl.stop?.invoke()
                 else MixControl.preview?.invoke(pair.fromId, curPlan.startAt - 4000)
             },
-            modifier = Modifier.align(Alignment.Center).offset(y = (-18).dp).size(56.dp),
+            modifier = Modifier.size(44.dp),
         ) {
             Icon(if (previewing) AppIcons.Stop else AppIcons.Play, if (previewing) "Стоп" else "Послушать")
         }
 
-        var barsMenu by remember { mutableStateOf(false) }
-        Box(Modifier.align(Alignment.BottomCenter)) {
+        Box {
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -543,6 +559,7 @@ private fun WaveEditor(
                 }
             }
         }
+        }
     }
 }
 
@@ -558,7 +575,7 @@ private fun barsWord(n: Int): String {
 
 /** Screen <-> transition coordinates. Top half = old track, bottom half = new track. */
 private class Geometry(val w: Float, val h: Float, density: Float) {
-    val bottom = h - 44f * density // room for the bars button
+    val bottom = h - 56f * density // room for the play button and length
     private val gap = 10f * density
     val span = w / (1 + 2 * PAD) // pixels per whole transition
     fun x(t: Float) = (t + PAD) * span
