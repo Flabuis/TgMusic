@@ -122,7 +122,7 @@ object MixAnalyzer {
     /** Tracks that couldn't be analysed (broken file, too short...). */
     val failed: StateFlow<Set<String>> = _failed
     /** Someone is waiting on screen for these (the editor): fast lane. */
-    private val urgent = HashSet<String>()
+    private val urgentIds = HashSet<String>()
     /** Downloads we started ourselves (safe to bump their priority). */
     private val ours = HashSet<Int>()
 
@@ -153,7 +153,7 @@ object MixAnalyzer {
         if (!::cacheFile.isInitialized) return
         if (mediaId in _infos.value) return
         if (urgent) {
-            this.urgent += mediaId
+            urgentIds += mediaId
             // one more try for a track that failed before
             if (mediaId in _failed.value) _failed.value = _failed.value - mediaId
         }
@@ -178,13 +178,13 @@ object MixAnalyzer {
             } finally {
                 synchronized(this@MixAnalyzer) {
                     busy -= mediaId
-                    urgent -= mediaId
+                    urgentIds -= mediaId
                 }
             }
         }
     }
 
-    @Synchronized private fun isUrgent(id: String) = id in urgent
+    @Synchronized private fun isUrgent(id: String) = id in urgentIds
     @Synchronized private fun markFailed(id: String) { _failed.value = _failed.value + id }
 
     /** Waits (up to 10 min) until the file is fully downloaded; returns its path. */
