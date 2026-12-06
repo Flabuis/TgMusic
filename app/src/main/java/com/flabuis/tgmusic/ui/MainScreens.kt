@@ -731,6 +731,8 @@ internal fun orderFromText(tracks: List<Track>, text: String): Pair<List<Track>,
             ?: left.firstOrNull { normTrack(it.title) == titlePart }
             ?: left.filter { normTrack(it.title).length >= 3 && full.contains(normTrack(it.title)) }
                 .maxByOrNull { it.title.length }
+            // Shortened names: "Admiring You" for "Admiring You - Private Pure Love Train (…)".
+            ?: left.firstOrNull { titlePart.length >= 4 && normTrack(it.title).startsWith(titlePart) }
         if (hit != null) {
             result += hit
             left -= hit
