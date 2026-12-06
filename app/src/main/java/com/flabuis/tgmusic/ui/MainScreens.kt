@@ -711,6 +711,34 @@ private fun PickerScreen(onDone: () -> Unit) {
 
 // ---------- Playlist ----------
 
+/** Lowercase, ё→е, only letters and digits: so "Ne Otdam" and "ne otdam!" match. */
+private fun normTrack(s: String) = s.lowercase().replace('ё', 'е').filter { it.isLetterOrDigit() }
+
+/**
+ * Reorders [tracks] by a pasted list like "1. Artist — Title". Lines that are headers or
+ * match nothing are skipped; tracks the list doesn't mention keep their order at the end.
+ * Returns the new order and how many tracks the list matched.
+ */
+internal fun orderFromText(tracks: List<Track>, text: String): Pair<List<Track>, Int> {
+    val left = tracks.toMutableList()
+    val result = mutableListOf<Track>()
+    for (raw in text.lines()) {
+        val line = raw.trim().replace(Regex("^\\d+[.)]\\s*"), "")
+        val full = normTrack(line)
+        if (full.length < 2) continue
+        val titlePart = normTrack(line.substringAfter(" — ", line.substringAfter(" - ", line)))
+        val hit = left.firstOrNull { normTrack(it.artist + it.title) == full }
+            ?: left.firstOrNull { normTrack(it.title) == titlePart }
+            ?: left.filter { normTrack(it.title).length >= 3 && full.contains(normTrack(it.title)) }
+                .maxByOrNull { it.title.length }
+        if (hit != null) {
+            result += hit
+            left -= hit
+        }
+    }
+    return (result + left) to result.size
+}
+
 @Composable
 private fun PlaylistScreen(channel: Channel, onBack: () -> Unit, onAdd: () -> Unit) {
     var tracks by remember { mutableStateOf(Library.cachedTracks(channel.id)) }
@@ -811,6 +839,27 @@ private fun PlaylistScreen(channel: Channel, onBack: () -> Unit, onAdd: () -> Un
                             val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
                             clipboard.setPrimaryClip(android.content.ClipData.newPlainText(channel.title, text))
                             android.widget.Toast.makeText(context, "Скопировано треков: ${all.size}", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Вставить порядок из буфера") },
+                        enabled = all.isNotEmpty(),
+                        onClick = {
+                            menu = false
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            val (ordered, matched) = orderFromText(all, text)
+                            val msg = if (matched == 0) {
+                                "В буфере нет списка треков"
+                            } else {
+                                tracks = ordered
+                                Library.saveOrder(channel.id, ordered)
+                                val missed = all.size - matched
+                                if (missed == 0) "Порядок применён: все ${all.size} треков"
+                                else "Порядок применён: $matched из ${all.size}, остальные в конце"
+                            }
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
                         },
                     )
                     DropdownMenuItem(
