@@ -142,6 +142,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -721,6 +722,7 @@ private fun PlaylistScreen(channel: Channel, onBack: () -> Unit, onAdd: () -> Un
     var menu by remember { mutableStateOf(false) }
     val player by PlayerConnection.state.collectAsState()
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
 
     LaunchedEffect(channel.id, reload) {
         if (tracks != null && reload == 0) return@LaunchedEffect
@@ -797,6 +799,20 @@ private fun PlaylistScreen(channel: Channel, onBack: () -> Unit, onAdd: () -> Un
                     Icon(Icons.Default.MoreVert, "Меню")
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Скопировать список треков") },
+                        enabled = all.isNotEmpty(),
+                        onClick = {
+                            menu = false
+                            val text = all.mapIndexed { i, t ->
+                                val name = if (t.artist.isBlank()) t.title else "${t.artist} — ${t.title}"
+                                "${i + 1}. $name"
+                            }.joinToString("\n")
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText(channel.title, text))
+                            android.widget.Toast.makeText(context, "Скопировано треков: ${all.size}", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text("Сбросить свой порядок") },
                         enabled = Library.hasCustomOrder(channel.id),
