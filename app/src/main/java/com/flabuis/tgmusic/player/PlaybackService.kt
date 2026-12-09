@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -12,6 +13,7 @@ import android.os.VibratorManager
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -74,6 +76,45 @@ class PlaybackService : MediaSessionService() {
             mediaItem?.let { loadArtwork(p, it) }
             refreshWidget()
         }
+
+        override fun onPlayerError(error: PlaybackException) {
+            // the preloaded next player shares this listener: only the audible one is rescued here
+            val p = session?.player as? ExoPlayer ?: return
+            if (p.playerError === error) recover(p, error)
+        }
+    }
+
+    // ---------- Recovery after a playback failure ----------
+
+    private var tempoJob: Job? = null
+    /** Players that failed once: they go on at normal speed, without tempo matching. */
+    private var noTempo: ExoPlayer? = null
+    private var failedItem: String? = null
+    private var failedAt = 0L
+    private var skips = 0
+
+    /**
+     * Sound processing or decoding broke: pick the track up where it stopped; if it breaks again
+     * right away, go to the next one. Network errors are left alone, or being offline would
+     * skip through the whole queue.
+     */
+    private fun recover(p: ExoPlayer, error: PlaybackException) {
+        if (error.errorCode in 2000..2999) return
+        tempoJob?.cancel()
+        noTempo = p
+        val id = p.currentMediaItem?.mediaId
+        val now = SystemClock.elapsedRealtime()
+        if (now - failedAt > 30_000) skips = 0
+        val again = id == failedItem && now - failedAt < 30_000
+        failedItem = id
+        failedAt = now
+        if (again) {
+            if (skips >= 3 || !p.hasNextMediaItem()) return
+            skips++
+            p.seekToNextMediaItem()
+        }
+        p.setPlaybackSpeed(1f)
+        p.prepare()
     }
 
     /** A player that measures the bass and streams from Telegram. */
@@ -109,6 +150,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun releasePlayer(p: ExoPlayer) {
         fxs.remove(p)
+        if (noTempo === p) noTempo = null
         p.release()
     }
 
@@ -274,6 +316,7 @@ class PlaybackService : MediaSessionService() {
     private fun abortTransition() {
         fadeJob?.cancel()
         fadeJob = null
+        tempoJob?.cancel()
         fadingOut?.let { releasePlayer(it) }
         fadingOut = null
         (session?.player as? ExoPlayer)?.let {
@@ -344,6 +387,11 @@ class PlaybackService : MediaSessionService() {
         // Only the new player keeps audio focus; the old one just finishes quietly.
         old.setAudioAttributes(musicAttributes, false)
         old.setHandleAudioBecomingNoisy(false)
+        if (next.playerError != null) { // failed while waiting silently
+            next.setPlaybackSpeed(1f)
+            noTempo = next
+            next.prepare()
+        }
         next.play()
         PlayerConnection.markForward()
         session?.player = next
@@ -370,7 +418,7 @@ class PlaybackService : MediaSessionService() {
             releasePlayer(old)
             fadingOut = null
             // back to the track's own tempo, slowly enough not to be heard
-            if (plan.speed != 1f) scope.launch {
+            if (plan.speed != 1f && noTempo !== next) tempoJob = scope.launch {
                 val steps = 80
                 for (i in 1..steps) {
                     if (session?.player !== next) break
