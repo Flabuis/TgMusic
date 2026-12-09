@@ -50,6 +50,8 @@ class MixFx : BaseAudioProcessor() {
     private var channels = 2
     private var isFloat = false
     private var wasIdle = true
+    /** Share of processed sound, 0..1: rises over ~10 ms when effects switch on, so no click. */
+    private var mixIn = 1f
 
     private var hpFor = -1f
     private var lpFor = -1f
@@ -152,7 +154,9 @@ class MixFx : BaseAudioProcessor() {
             wasIdle = false
             hist.fill(0f)
             delay.fill(0f)
+            mixIn = 0f
         }
+        val wetStep = 100f / sampleRate
         val hpHz = highPassHz
         val lpHz = lowPassHz
         if (hpHz > 0f && hpHz != hpFor) { design(hp, hpHz, true); hpFor = hpHz }
@@ -176,7 +180,8 @@ class MixFx : BaseAudioProcessor() {
         while (input.remaining() >= sampleBytes * channels) {
             val readPos = (writePos - d + delayLen) % delayLen
             for (c in 0 until channels) {
-                var x = if (isFloat) input.float else input.short / 32768f
+                val raw = if (isFloat) input.float else input.short / 32768f
+                var x = raw
                 val h = c * 16
                 if (useHp) x = biquad(hp, x, h)
                 if (useLp) x = biquad(lp, x, h + 4)
@@ -186,10 +191,12 @@ class MixFx : BaseAudioProcessor() {
                 val echo = delay[base + readPos]
                 delay[base + writePos] = x * send + echo * fb
                 var y = x * dryG + echo * wet
+                y = raw + (y - raw) * mixIn
                 y = y.coerceIn(-1f, 1f)
                 if (isFloat) out.putFloat(y) else out.putShort((y * 32767f).toInt().toShort())
             }
             writePos = (writePos + 1) % delayLen
+            if (mixIn < 1f) mixIn = (mixIn + wetStep).coerceAtMost(1f)
         }
         out.flip()
     }

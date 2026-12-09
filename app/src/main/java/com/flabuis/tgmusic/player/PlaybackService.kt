@@ -134,6 +134,10 @@ class PlaybackService : MediaSessionService() {
                     .build()
             )
         }
+        // Tempo is changed inside AudioTrack itself. Through ExoPlayer's own Sonic every speed
+        // step drained the sound chain, and the slow return to normal tempo after a transition
+        // (80 steps) crackled.
+        renderers.setEnableAudioTrackPlaybackParams(true)
         return ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(ProgressiveMediaSource.Factory(TgDataSource.Factory()))
             .setAudioAttributes(musicAttributes, /* handleAudioFocus = */ true)
@@ -410,6 +414,12 @@ class PlaybackService : MediaSessionService() {
                 // progress follows the old track, so a pause doesn't break the transition
                 val t = ((old.currentPosition - plan.startAt).toFloat() / plan.length).coerceIn(0f, 1f)
                 applyCurve(plan.style, t, plan, old, next, fxOld, fxNew)
+                // Two loud tracks at full volume together go over the top and the speaker wheezes.
+                val sum = old.volume + next.volume
+                if (sum > 1f) {
+                    old.volume = old.volume / sum
+                    next.volume = next.volume / sum
+                }
                 if (t >= 1f || old.playbackState == Player.STATE_ENDED || old.playbackState == Player.STATE_IDLE) break
                 delay(30)
             }
