@@ -71,6 +71,11 @@ object Settings {
     val coverBeat: StateFlow<Boolean> = _coverBeat
     fun setCoverBeat(on: Boolean) { _coverBeat.value = on; prefs().edit().putBoolean("cover_beat", on).apply() }
 
+    private val _vinylMode = MutableStateFlow(false)
+    /** В плеере вместо обложки крутится виниловая пластинка (свайп по обложке). */
+    val vinylMode: StateFlow<Boolean> = _vinylMode
+    fun setVinylMode(on: Boolean) { _vinylMode.value = on; prefs().edit().putBoolean("vinyl_mode", on).apply() }
+
     private val _liveStyle = MutableStateFlow(LiveStyle.GLOW)
     val liveStyle: StateFlow<LiveStyle> = _liveStyle
 
@@ -142,6 +147,7 @@ object Settings {
         _mixStyle.value = MixStyle.entries.firstOrNull { it.name == mix } ?: MixStyle.AUTO
         _liveBackground.value = prefs().getBoolean("live_bg", true)
         _coverBeat.value = prefs().getBoolean("cover_beat", true)
+        _vinylMode.value = prefs().getBoolean("vinyl_mode", false)
         val style = prefs().getString("live_style", null)
         _liveStyle.value = LiveStyle.entries.firstOrNull { it.name == style } ?: LiveStyle.GLOW
         val saved = prefs().getString("theme", null)

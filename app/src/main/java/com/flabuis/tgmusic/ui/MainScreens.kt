@@ -43,6 +43,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -1416,6 +1417,13 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit, onMix: (
                 }
             }
             Spacer(Modifier.height(12.dp))
+            // Свайп по обложке: конверт уезжает в сторону, под ним крутится пластинка.
+            val vinylOn by Settings.vinylMode.collectAsState()
+            val flip = remember { Animatable(if (vinylOn) 1f else 0f) }
+            val flipDir = remember { mutableFloatStateOf(-1f) }
+            val scope = rememberCoroutineScope()
+            val showDisc by remember { derivedStateOf { flip.value > 0.001f } }
+            val showCover by remember { derivedStateOf { flip.value < 0.999f } }
             Box(
                 Modifier.weight(1f, fill = false)
                     .aspectRatio(1f, matchHeightConstraintsFirst = true)
@@ -1426,13 +1434,61 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit, onMix: (
                         val b = 1f + coverBounce.value * 0.06f
                         scaleX = b
                         scaleY = b
+                    }
+                    .pointerInput(Unit) {
+                        var from = 0f
+                        var moved = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { from = flip.value; moved = 0f },
+                            onDragEnd = {
+                                val target = if (from < 0.5f) {
+                                    if (flip.value > 0.3f) 1f else 0f
+                                } else {
+                                    if (flip.value < 0.7f) 0f else 1f
+                                }
+                                Settings.setVinylMode(target == 1f)
+                                scope.launch {
+                                    flip.animateTo(target, spring(dampingRatio = 0.8f, stiffness = 260f))
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch { flip.animateTo(if (from < 0.5f) 0f else 1f, spring(dampingRatio = 0.8f)) }
+                            },
+                        ) { change, dx ->
+                            change.consume()
+                            moved += dx
+                            if (from < 0.5f && kotlin.math.abs(moved) > 2f) flipDir.floatValue = if (moved < 0f) -1f else 1f
+                            val delta = kotlin.math.abs(moved) / (size.width * 0.8f)
+                            val p = if (from < 0.5f) from + delta else from - delta
+                            scope.launch { flip.snapTo(p.coerceIn(0f, 1f)) }
+                        }
                     },
             ) {
-                AnimatedContent(
+                if (showDisc) {
+                    VinylDisc(
+                        coverId = s.coverLarge,
+                        fallbackId = s.coverSmall,
+                        title = s.title,
+                        isPlaying = s.isPlaying,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            val p = flip.value
+                            val k = 0.9f + 0.1f * p
+                            scaleX = k
+                            scaleY = k
+                            alpha = (p * 2.5f).coerceAtMost(1f)
+                        },
+                    )
+                }
+                if (showCover) AnimatedContent(
                     targetState = s,
                     contentKey = { it.mediaId },
                     transitionSpec = { trackChange() },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        val p = flip.value
+                        translationX = flipDir.floatValue * size.width * 1.05f * p
+                        rotationZ = flipDir.floatValue * 10f * p
+                        alpha = 1f - (p - 0.5f).coerceAtLeast(0f) * 2f
+                    },
                     label = "cover",
                 ) { st ->
                     Surface(shape = RoundedCornerShape(coverCorner), shadowElevation = 16.dp, modifier = Modifier.fillMaxSize()) {
