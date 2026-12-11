@@ -11,16 +11,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,11 +34,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-
-/** Bass level for UI, 0..1 (shared with the live background). */
-@Composable
-fun rememberBeat(@Suppress("UNUSED_PARAMETER") playing: Boolean): State<Float> =
-    remember { derivedStateOf { LiveClock.bass } }
 
 /** Where the screen's background sits, so glass can show the right piece of it. */
 class Backdrop {
@@ -89,7 +81,8 @@ half4 main(float2 p) {
 @Composable
 fun GlassButton(
     onClick: () -> Unit,
-    beat: Float,
+    /** Bass level 0..1. Changes every frame, so it's read only in graphicsLayer: no recomposition. */
+    beat: () -> Float,
     backdrop: Backdrop,
     background: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -116,7 +109,7 @@ fun GlassButton(
             .onGloballyPositioned { position = it.positionInRoot() }
             // a drop "wobbles" a touch on kicks
             .graphicsLayer {
-                val wobble = 1f + beat * 0.025f
+                val wobble = 1f + beat() * 0.025f
                 scaleX = wobble
                 scaleY = 2f - wobble
             }
@@ -130,7 +123,7 @@ fun GlassButton(
                 Modifier.matchParentSize().graphicsLayer {
                     shader.setFloatUniform("size", size.width, size.height)
                     shader.setFloatUniform("radius", with(density) { minOf(s, e).toPx() })
-                    shader.setFloatUniform("strength", with(density) { (14.dp + 6.dp * beat).toPx() })
+                    shader.setFloatUniform("strength", with(density) { (14.dp + 6.dp * beat()).toPx() })
                     renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
                     clip = true
                 }

@@ -116,7 +116,6 @@ object PlayerConnection {
     }
 
     val positionMs: Long get() = controller?.currentPosition ?: 0L
-    val bufferedMs: Long get() = controller?.bufferedPosition ?: 0L
 
     fun playQueue(tracks: List<Track>, startIndex: Int, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return

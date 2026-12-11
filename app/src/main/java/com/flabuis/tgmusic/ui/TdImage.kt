@@ -95,8 +95,11 @@ fun TdImage(
     var bitmap by remember(fileId, fallbackId) {
         mutableStateOf(fileId?.let { ImageCache.peek(it) } ?: fallbackId?.let { ImageCache.peek(it) })
     }
-    val preview = remember(mini) {
-        mini?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+    // The blurred preview is only needed until the real picture is there. Covers already in
+    // memory skip decoding it, which keeps fast scrolling through long playlists smooth.
+    val needPreview = bitmap == null
+    val preview = remember(mini, needPreview) {
+        if (needPreview) mini?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } else null
     }
     LaunchedEffect(fileId, fallbackId) {
         if (fileId != null && ImageCache.peek(fileId) != null) return@LaunchedEffect

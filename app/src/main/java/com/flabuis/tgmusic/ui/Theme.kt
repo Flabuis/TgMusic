@@ -18,8 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-val Accent = Color(0xFF8B5CF6)
-
 /** Fallback palette for Android < 12 (no wallpaper colors). */
 private val FallbackColors = darkColorScheme(
     primary = Color(0xFFCDB8FF),

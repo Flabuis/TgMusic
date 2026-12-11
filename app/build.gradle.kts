@@ -58,7 +58,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8: Compose and Media3 run noticeably faster after it (inlining, dead code
+            // removed). Names are kept (-dontobfuscate), so crash traces stay readable.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (keystorePath != null) signingConfigs.getByName("release")
                             else signingConfigs.getByName("debug")
         }

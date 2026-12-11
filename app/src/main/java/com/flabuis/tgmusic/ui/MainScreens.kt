@@ -10,7 +10,6 @@ package com.flabuis.tgmusic.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -37,7 +36,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.withFrameMillis
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -53,7 +51,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.ripple
@@ -79,7 +76,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -98,7 +94,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -768,8 +763,11 @@ private fun PlaylistScreen(channel: Channel, onBack: () -> Unit, onAdd: () -> Un
 
     val all = tracks.orEmpty()
     val canReorder = query.isBlank()
-    val shown = if (canReorder) all else all.filter {
-        it.title.contains(query, ignoreCase = true) || it.artist.contains(query, ignoreCase = true)
+    // Filtered once per list/query change, not on every recomposition (player state ticks too).
+    val shown = remember(all, query) {
+        if (query.isBlank()) all else all.filter {
+            it.title.contains(query, ignoreCase = true) || it.artist.contains(query, ignoreCase = true)
+        }
     }
 
     var menuFor by remember { mutableStateOf<String?>(null) }
@@ -1381,7 +1379,7 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit, onMix: (
     // The screen's background; drawn once behind everything and again inside the glass buttons.
     val screenBackground: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(topTint, baseColor)))) {
-            if (live) LiveBackground(colors = palette, base = baseColor, intensity = 0.85f, playing = s.isPlaying)
+            if (live) LiveBackground(colors = palette, base = baseColor, intensity = 0.85f)
         }
     }
     val backdrop = remember { Backdrop() }
@@ -1481,7 +1479,7 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit, onMix: (
             SeekSection(durationMs = s.durationMs, isPlaying = s.isPlaying)
             Spacer(Modifier.height(16.dp))
             // Glass button group: prev / PLAY / next. They light up with the bass.
-            val beat by rememberBeat(s.isPlaying)
+            val beat = { LiveClock.bass }
             val dark = isAppInDarkTheme()
             val ink = if (dark) Color.White else Color.Black
             val playCorner by animateDpAsState(if (s.isPlaying) 24.dp else 40.dp, spring(dampingRatio = 0.45f, stiffness = 500f), label = "glassPlay")
@@ -1535,40 +1533,6 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit, onMix: (
     }
 }
 
-/** Wide play button: pill when paused, squarer when playing, squishes when pressed. */
-@Composable
-private fun BigPlayButton(isPlaying: Boolean, isBuffering: Boolean, modifier: Modifier) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val corner by animateDpAsState(
-        when {
-            pressed -> 14.dp
-            isPlaying -> 24.dp
-            else -> 40.dp
-        },
-        spring(dampingRatio = 0.45f, stiffness = 500f),
-        label = "bigPlayCorner",
-    )
-    Box(
-        modifier.clip(RoundedCornerShape(corner))
-            .background(MaterialTheme.colorScheme.primary)
-            .clickable(interactionSource = interaction, indication = ripple()) { PlayerConnection.togglePlay() },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (isBuffering && !isPlaying) {
-            LoadingIndicator(Modifier.size(48.dp), color = MaterialTheme.colorScheme.onPrimary)
-        } else {
-            Icon(
-                if (isPlaying) AppIcons.Pause else AppIcons.Play,
-                if (isPlaying) "Пауза" else "Играть",
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(40.dp),
-            )
-        }
-    }
-}
-
-/** Wavy progress line with a thumb exactly at the playback position; tap or drag to seek. */
 /**
  * Seek bar and times. The position changes every frame, so it is read only here:
  * this small part recomposes, the rest of the player screen (cover, glass buttons) doesn't.
@@ -1746,7 +1710,6 @@ fun AppLiveBackground() {
             colors = palette,
             base = MaterialTheme.colorScheme.background,
             intensity = 0.5f,
-            playing = player.isPlaying,
         )
     }
 }
