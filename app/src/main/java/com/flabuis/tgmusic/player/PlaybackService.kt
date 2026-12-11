@@ -134,10 +134,9 @@ class PlaybackService : MediaSessionService() {
                     .build()
             )
         }
-        // Tempo is changed inside AudioTrack itself. Through ExoPlayer's own Sonic every speed
-        // step drained the sound chain, and the slow return to normal tempo after a transition
-        // (80 steps) crackled.
-        renderers.setEnableAudioTrackPlaybackParams(true)
+        // Tempo stays in ExoPlayer's own Sonic. Tempo inside AudioTrack (setPlaybackParams) made
+        // the sound freeze for about a second right after a transition, and it also makes the
+        // AudioTrack buffer 8x longer, so effects were heard seconds after the volume changes.
         return ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(ProgressiveMediaSource.Factory(TgDataSource.Factory()))
             .setAudioAttributes(musicAttributes, /* handleAudioFocus = */ true)
@@ -427,13 +426,15 @@ class PlaybackService : MediaSessionService() {
             fxNew?.neutral()
             releasePlayer(old)
             fadingOut = null
-            // back to the track's own tempo, slowly enough not to be heard
+            // Back to the track's own tempo, slowly enough not to be heard. Every speed change
+            // drains the sound chain once, so there are few of them: steps of a fraction of a
+            // percent, under a second apart, are not heard, and there are no clicks to pile up.
             if (plan.speed != 1f && noTempo !== next) tempoJob = scope.launch {
-                val steps = 80
+                val steps = 10
                 for (i in 1..steps) {
-                    if (session?.player !== next) break
+                    delay(800)
+                    if (session?.player !== next || noTempo === next) break
                     next.setPlaybackSpeed(plan.speed + (1f - plan.speed) * i / steps)
-                    delay(100)
                 }
             }
         }

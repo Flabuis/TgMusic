@@ -105,9 +105,8 @@ class EqProcessor : BaseAudioProcessor() {
         out.flip()
     }
 
-    override fun onFlush() {
-        hist.fill(0f)
-    }
+    // No reset on flush: ExoPlayer flushes the whole sound chain on every tempo change, and
+    // filters restarted from silence in the middle of a song gave a click each time.
 
     override fun onReset() {
         applied = null
