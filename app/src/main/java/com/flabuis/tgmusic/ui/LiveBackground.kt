@@ -159,7 +159,6 @@ fun LiveBackground(
     modifier: Modifier = Modifier,
     base: Color = Color.Black,
     intensity: Float = 1f,
-    playing: Boolean = true,
     idle: Boolean = false,
     /** Full-screen copy: record blob positions in [LiveLights] for the lyrics shadow. */
     publishLights: Boolean = false,

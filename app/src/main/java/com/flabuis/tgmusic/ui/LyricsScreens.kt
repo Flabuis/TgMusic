@@ -253,7 +253,7 @@ fun LyricsScreen(onClose: () -> Unit) {
     val live by Settings.liveBackground.collectAsState()
     val palette = rememberCoverPalette(s.coverLarge ?: s.coverSmall, listOf(bg))
     // Darker base so the glowing blobs stand out, like the player screen.
-    if (live) LiveBackground(colors = palette, base = lerp(bg, Color.Black, 0.45f), intensity = 1f, playing = s.isPlaying, publishLights = true)
+    if (live) LiveBackground(colors = palette, base = lerp(bg, Color.Black, 0.45f), intensity = 1f, publishLights = true)
     Column(Modifier.fillMaxSize().background(if (live) Color.Transparent else bg)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes()) {
@@ -449,7 +449,9 @@ private fun PlainLyrics(text: String) {
  */
 @Composable
 fun IdleOverlay(content: @Composable () -> Unit) {
-    var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    // Plain field, not State: touches come many times a second while scrolling, and they
+    // must not recompose anything or restart the timer. The timer just re-checks it.
+    val lastTouch = remember { longArrayOf(System.currentTimeMillis()) }
     var idle by remember { mutableStateOf(false) }
     val s by PlayerConnection.state.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -457,13 +459,19 @@ fun IdleOverlay(content: @Composable () -> Unit) {
     val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
 
     val lyricsOpen = IdleGuard.lyricsOpen
-    LaunchedEffect(lastTouch, s.hasMedia, resumed, lyricsOpen) {
+    LaunchedEffect(s.hasMedia, resumed, lyricsOpen, idle) {
         if (!resumed || lyricsOpen) {
             idle = false
             return@LaunchedEffect
         }
         if (!s.hasMedia || idle) return@LaunchedEffect
-        delay(20_000)
+        // 20 s from the last touch, or from now if something above just changed.
+        val start = System.currentTimeMillis()
+        while (true) {
+            val left = maxOf(lastTouch[0], start) + 20_000 - System.currentTimeMillis()
+            if (left <= 0) break
+            delay(left)
+        }
         idle = true
     }
 
@@ -472,7 +480,7 @@ fun IdleOverlay(content: @Composable () -> Unit) {
             awaitPointerEventScope {
                 while (true) {
                     awaitPointerEvent(PointerEventPass.Initial)
-                    if (!idle) lastTouch = System.currentTimeMillis()
+                    if (!idle) lastTouch[0] = System.currentTimeMillis()
                 }
             }
         }
@@ -485,8 +493,8 @@ fun IdleOverlay(content: @Composable () -> Unit) {
         ) {
             IdleScreen(
                 onWake = {
+                    lastTouch[0] = System.currentTimeMillis()
                     idle = false
-                    lastTouch = System.currentTimeMillis()
                 },
                 enterModifier = Modifier.animateEnterExit(
                     enter = slideInVertically(spring(dampingRatio = 0.8f, stiffness = 200f)) { it / 8 } +
@@ -530,7 +538,7 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
         val live by Settings.liveBackground.collectAsState()
         if (live) {
             val palette = rememberCoverPalette(s.coverLarge ?: s.coverSmall, listOf(Color(0xFF4C2C8F), Color(0xFF0E4A7A)))
-            LiveBackground(colors = palette, base = Color.Black, intensity = 0.45f, playing = s.isPlaying, idle = true, publishLights = true)
+            LiveBackground(colors = palette, base = Color.Black, intensity = 0.45f, idle = true, publishLights = true)
         }
         // Text slowly wanders a few dp so no pixel stays lit in one place (OLED burn-in).
         // Applied in graphicsLayer: sub-pixel smooth, and the screen doesn't recompose every frame.

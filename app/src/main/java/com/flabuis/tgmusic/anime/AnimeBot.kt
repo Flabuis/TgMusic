@@ -4,7 +4,6 @@ import com.flabuis.tgmusic.td.Td
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -81,7 +80,6 @@ class EpisodeState(val msg: BotMessage) {
         val n = b.clean.toIntOrNull() ?: return@mapNotNull null
         n to b
     }
-    val currentEpisodeButton: Int? = msg.allButtons.firstOrNull { it.has("🔵") }?.clean?.toIntOrNull()
     val nextPage: BotButton? = msg.allButtons.firstOrNull { it.has("➡") && it.data != null }
     val prevPage: BotButton? = msg.allButtons.firstOrNull { it.has("⬅") && it.data != null }
     val nextEpisode: BotButton? = msg.allButtons.firstOrNull { it.has("⏩") && it.data != null }
@@ -164,10 +162,6 @@ object AnimeBot {
         val button = card.find("Смотреть") ?: error("Нет кнопки «Смотреть»")
         return press(card.id, button) { it.video != null || it.voiceOptions.isNotEmpty() }
     }
-
-    /** Picks a dubbing from the bot's list and waits for the video. */
-    suspend fun chooseVoice(list: BotMessage, option: VoiceOption): EpisodeState =
-        EpisodeState(press(list.id, option.button) { it.video != null })
 
     /**
      * Presses a button and waits for the bot's answer: the same message edited, or a new one.
