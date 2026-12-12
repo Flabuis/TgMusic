@@ -13,6 +13,9 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.SizeTransform
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -1004,6 +1007,38 @@ private fun <S> AnimatedContentTransitionScope<S>.trackChange(): ContentTransfor
             fadeOut() + scaleOut(targetScale = 0.9f))
 }
 
+/**
+ * Cover on the full player, with parallax: the new cover flies in across the whole width
+ * and springs into place, the old one recedes slower and only part of the way, shrinking
+ * as if it drops back behind the new one.
+ */
+private fun <S> AnimatedContentTransitionScope<S>.coverChange(): ContentTransform {
+    val dir = PlayerConnection.direction
+    val enter = slideInHorizontally(spring(dampingRatio = 0.72f, stiffness = 230f)) { it * dir } +
+        scaleIn(spring(dampingRatio = 0.6f, stiffness = 260f), initialScale = 0.84f) +
+        fadeIn(tween(160))
+    val exit = slideOutHorizontally(spring(dampingRatio = 1f, stiffness = 260f)) { -it * dir * 2 / 5 } +
+        scaleOut(tween(320, easing = FastOutSlowInEasing), targetScale = 0.78f) +
+        fadeOut(tween(260))
+    return (enter togetherWith exit).using(SizeTransform(clip = false))
+}
+
+/** easeOutBack: overshoots a little and settles, like a drum that rolls one step too far. */
+private val DrumEasing = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f)
+
+/**
+ * Title and artist roll like a slot-machine drum: next track comes up from below,
+ * previous drops in from above. [delayMs] lets the artist line follow the title a beat later.
+ */
+private fun <S> AnimatedContentTransitionScope<S>.drumRoll(delayMs: Int = 0): ContentTransform {
+    val dir = if (PlayerConnection.direction < 0) -1 else 1
+    val enter = slideInVertically(tween(440, delayMillis = delayMs, easing = DrumEasing)) { it * dir } +
+        fadeIn(tween(220, delayMillis = delayMs))
+    val exit = slideOutVertically(tween(240, delayMillis = delayMs, easing = FastOutLinearInEasing)) { -it * dir } +
+        fadeOut(tween(180, delayMillis = delayMs))
+    return (enter togetherWith exit).using(SizeTransform(clip = true))
+}
+
 @Composable
 private fun PlaylistHeader(channel: Channel, shown: List<Track>, all: List<Track>, loading: Boolean) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1482,7 +1517,7 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit, onMix: (
                 if (showCover) AnimatedContent(
                     targetState = s,
                     contentKey = { it.mediaId },
-                    transitionSpec = { trackChange() },
+                    transitionSpec = { coverChange() },
                     modifier = Modifier.fillMaxSize().graphicsLayer {
                         val p = flip.value
                         translationX = flipDir.floatValue * size.width * 1.05f * p
@@ -1501,30 +1536,45 @@ private fun NowPlayingScreen(onClose: () -> Unit, onLyrics: () -> Unit, onMix: (
             Spacer(Modifier.height(28.dp))
             val mixOn by Settings.mixOn.collectAsState()
             val mixInfos by MixAnalyzer.infos.collectAsState()
-            AnimatedContent(
-                targetState = s,
-                contentKey = { it.mediaId },
-                transitionSpec = { trackChange() },
-                label = "title",
-            ) { st ->
-                Column(Modifier.fillMaxWidth()) {
-                    Text(st.title, style = MaterialTheme.typography.headlineSmallEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(4.dp))
+            Column(Modifier.fillMaxWidth()) {
+                AnimatedContent(
+                    targetState = s,
+                    contentKey = { it.mediaId },
+                    transitionSpec = { drumRoll() },
+                    label = "title",
+                ) { st ->
                     Text(
-                        st.artist,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        st.title,
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    val mix = st.mediaId?.let { mixInfos[it] }
-                    if (mixOn && mix != null && mix.bpm > 0f) {
-                        Spacer(Modifier.height(2.dp))
+                }
+                Spacer(Modifier.height(4.dp))
+                AnimatedContent(
+                    targetState = s,
+                    contentKey = { it.mediaId },
+                    transitionSpec = { drumRoll(delayMs = 70) },
+                    label = "artist",
+                ) { st ->
+                    Column(Modifier.fillMaxWidth()) {
                         Text(
-                            listOf("${(mix.bpm + 0.5f).toInt()} BPM", mix.camelot).filter { it.isNotEmpty() }.joinToString(" · "),
-                            style = MaterialTheme.typography.labelMedium,
+                            st.artist,
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        val mix = st.mediaId?.let { mixInfos[it] }
+                        if (mixOn && mix != null && mix.bpm > 0f) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                listOf("${(mix.bpm + 0.5f).toInt()} BPM", mix.camelot).filter { it.isNotEmpty() }.joinToString(" · "),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
