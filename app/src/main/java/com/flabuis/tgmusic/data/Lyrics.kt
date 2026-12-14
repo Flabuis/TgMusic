@@ -9,9 +9,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -46,9 +48,13 @@ object Lyrics {
     val state: StateFlow<TrackLyrics> = _state
 
     private const val NOT_FOUND_RETRY_MS = 3L * 24 * 3600 * 1000
+    /** Synced lyrics from LRCLIB are trusted only if their song is this close in length. */
+    private const val MAX_DURATION_DIFF_SEC = 3.0
 
     fun start(context: Context, scope: CoroutineScope) {
-        cacheDir = File(context.filesDir, "lyrics").apply { mkdirs() }
+        // v2: picked only by matching duration. The old cache had wrong versions of songs in it.
+        File(context.filesDir, "lyrics").takeIf { it.exists() }?.deleteRecursively()
+        cacheDir = File(context.filesDir, "lyrics2").apply { mkdirs() }
         userDir = File(context.filesDir, "lyrics_user").apply { mkdirs() }
         this.scope = scope
         scope.launch {
@@ -61,14 +67,51 @@ object Lyrics {
                         return@collectLatest
                     }
                     _state.value = TrackLyrics(id, LyricsState.Loading)
-                    val result = try {
-                        withContext(Dispatchers.IO) { loadCustom(id) ?: load(title, artist, PlayerConnection.state.value.durationMs) }
-                    } catch (e: Exception) {
-                        LyricsState.NotFound
-                    }
-                    _state.value = TrackLyrics(id, result)
+                    _state.value = TrackLyrics(id, resolve(id, title, artist))
                 }
         }
+    }
+
+    private suspend fun resolve(id: String, title: String, artist: String): LyricsState = try {
+        withContext(Dispatchers.IO) { loadCustom(id) }
+            ?: run {
+                // Right after a track change the player doesn't know the length yet;
+                // without it any version of the song would pass, so wait for it a bit.
+                val duration = withTimeoutOrNull(5000) {
+                    PlayerConnection.state.first { it.mediaId == id && it.durationMs > 0 }.durationMs
+                } ?: 0L
+                withContext(Dispatchers.IO) { load(title, artist, duration) }
+            }
+    } catch (e: Exception) {
+        LyricsState.NotFound
+    }
+
+    /** Looks up the playing track again, after its lyrics were removed. */
+    private fun reloadCurrent() {
+        val s = PlayerConnection.state.value
+        val id = s.mediaId ?: return
+        if (_state.value.mediaId != id) return
+        _state.value = TrackLyrics(id, LyricsState.Loading)
+        scope.launch {
+            val result = resolve(id, s.title, s.artist)
+            if (_state.value.mediaId == id) _state.value = TrackLyrics(id, result)
+        }
+    }
+
+    /** How many songs have found lyrics cached / hand-timed lyrics. */
+    fun foundCount(): Int = cacheDir.listFiles()?.size ?: 0
+    fun customCount(): Int = userDir.listFiles()?.count { it.name.endsWith(".lrc") } ?: 0
+
+    /** Forgets every found lyrics, so all songs are looked up again with fresh rules. */
+    fun clearFound() {
+        cacheDir.listFiles()?.forEach { it.delete() }
+        reloadCurrent()
+    }
+
+    /** Removes every hand-timed lyrics at once. */
+    fun deleteAllCustom() {
+        userDir.listFiles()?.forEach { it.delete() }
+        reloadCurrent()
     }
 
     /**
@@ -107,17 +150,7 @@ object Lyrics {
     /** Removes hand-timed lyrics; the track goes back to whatever LRCLIB has. */
     fun deleteCustom(mediaId: String) {
         userFile(mediaId).delete()
-        if (_state.value.mediaId != mediaId) return
-        val s = PlayerConnection.state.value
-        _state.value = TrackLyrics(mediaId, LyricsState.Loading)
-        scope.launch {
-            val result = try {
-                withContext(Dispatchers.IO) { load(s.title, s.artist, s.durationMs) }
-            } catch (e: Exception) {
-                LyricsState.NotFound
-            }
-            if (_state.value.mediaId == mediaId) _state.value = TrackLyrics(mediaId, result)
-        }
+        if (_state.value.mediaId == mediaId) reloadCurrent()
     }
 
     /** 83450 -> "01:23.45" */
@@ -148,7 +181,9 @@ object Lyrics {
     private fun load(rawTitle: String, rawArtist: String, durationMs: Long): LyricsState {
         val title = clean(rawTitle)
         val artist = rawArtist.takeUnless { it == "Неизвестен" }?.let { clean(it) }.orEmpty()
-        val file = File(cacheDir, "${(artist + "|" + title).lowercase().hashCode()}.json")
+        // Length is part of the key: slowed / sped up / live versions are different songs here.
+        val durationSec = durationMs / 1000.0
+        val file = File(cacheDir, "${(artist + "|" + title + "|" + (durationMs / 1000)).lowercase().hashCode()}.json")
 
         if (file.exists()) {
             val cached = JSONObject(file.readText())
@@ -161,23 +196,27 @@ object Lyrics {
             if (isEmpty()) addAll(search("q=${enc("$artist $title".trim())}"))
         }.filter { !it.optBoolean("instrumental") }
 
-        val durationSec = durationMs / 1000.0
-        val best = results
-            .sortedWith(
-                compareBy<JSONObject>(
-                    { if (it.isNull("syncedLyrics")) 1 else 0 },
-                    { if (durationSec > 0) abs(it.optDouble("duration", 0.0) - durationSec) else 0.0 },
-                )
-            )
-            .firstOrNull { !it.isNull("syncedLyrics") || !it.isNull("plainLyrics") }
+        fun diff(o: JSONObject) = if (durationSec > 0) abs(o.optDouble("duration", 0.0) - durationSec) else 0.0
+        // Synced only from the same version of the song: another length means the lines drift.
+        val synced = results
+            .filter { !it.isNull("syncedLyrics") && (durationSec <= 0 || diff(it) <= MAX_DURATION_DIFF_SEC) }
+            .minByOrNull { diff(it) }
+        // Otherwise plain words are still fine from any version.
+        val best = synced
+            ?: results.filter { !it.isNull("plainLyrics") }.minByOrNull { diff(it) }
+            ?: results.filter { !it.isNull("syncedLyrics") }.minByOrNull { diff(it) }
 
         if (best == null) {
             file.writeText(JSONObject().put("none", true).put("t", System.currentTimeMillis()).toString())
             return LyricsState.NotFound
         }
         val saved = JSONObject()
-            .put("synced", best.optString("syncedLyrics").takeIf { !best.isNull("syncedLyrics") })
-            .put("plain", best.optString("plainLyrics").takeIf { !best.isNull("plainLyrics") })
+            .put("synced", best.optString("syncedLyrics").takeIf { best === synced })
+            .put(
+                "plain",
+                if (!best.isNull("plainLyrics")) best.optString("plainLyrics")
+                else parseLrc(best.optString("syncedLyrics")).joinToString("\n") { it.text }.takeIf { it.isNotBlank() },
+            )
         file.writeText(saved.toString())
         return fromJson(saved)
     }
