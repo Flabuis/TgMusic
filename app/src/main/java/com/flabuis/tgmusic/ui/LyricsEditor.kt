@@ -145,12 +145,12 @@ fun LyricsEditor(
     var touched by remember { mutableStateOf(false) }
     var askClose by remember { mutableStateOf(false) }
     // Everything timed so far, by line text; survives going back to fix the text.
-    var known by remember {
+    var known: List<Pair<String, Long?>> by remember {
         val raw = initialText.lines().map { it.trim() }
-        mutableStateOf(
-            if (initialTimes != null && initialTimes.size == raw.size) raw.zip(initialTimes).filter { it.first.isNotEmpty() }.map { it.first to it.second as Long? }
+        val start: List<Pair<String, Long?>> =
+            if (initialTimes != null && initialTimes.size == raw.size) raw.zip(initialTimes).filter { it.first.isNotEmpty() }
             else emptyList()
-        )
+        mutableStateOf(start)
     }
     val lines = remember(text) { splitLines(text) }
     val requestClose = { if (touched) askClose = true else onClose() }
