@@ -316,6 +316,9 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
             }
 
             Spacer(Modifier.height(16.dp))
+            LyricsResetSection()
+
+            Spacer(Modifier.height(16.dp))
 
             } else if (t == 1) {
             val eqOn by Equalizer.enabled.collectAsState()
@@ -504,6 +507,63 @@ private fun FitText(text: String, color: Color, style: TextStyle) {
             if (it.hasVisualOverflow && size.value > 9f) size = size * 0.92f else ready = true
         },
     )
+}
+
+/** Mass reset of lyrics: found ones are looked up again, own ones are removed. */
+@Composable
+private fun LyricsResetSection() {
+    var found by remember { mutableStateOf(com.flabuis.tgmusic.data.Lyrics.foundCount()) }
+    var custom by remember { mutableStateOf(com.flabuis.tgmusic.data.Lyrics.customCount()) }
+    // 0 = no dialog, 1 = found, 2 = own
+    var ask by remember { mutableStateOf(0) }
+    Section("Тексты песен") {
+        Text(
+            "Найденный текст с синхронизацией берётся только если длительность совпадает с треком. " +
+                "Сброс заставит все песни поискать текст заново.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(
+                onClick = { ask = 1 },
+                enabled = found > 0,
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.weight(1f),
+            ) { Text(if (found > 0) "Найти заново ($found)" else "Найти заново", maxLines = 1) }
+            FilledTonalButton(
+                onClick = { ask = 2 },
+                enabled = custom > 0,
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.weight(1f),
+            ) { Text(if (custom > 0) "Удалить свои ($custom)" else "Удалить свои", maxLines = 1) }
+        }
+    }
+    if (ask != 0) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { ask = 0 },
+            title = { Text(if (ask == 1) "Сбросить найденные тексты?" else "Удалить все свои тексты?") },
+            text = {
+                Text(
+                    if (ask == 1) "Все песни поищут текст заново. Свои тексты не тронутся."
+                    else "Все тексты, которые ты расставил сам ($custom), пропадут. Вернутся найденные, если они есть."
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    if (ask == 1) {
+                        com.flabuis.tgmusic.data.Lyrics.clearFound()
+                        found = 0
+                    } else {
+                        com.flabuis.tgmusic.data.Lyrics.deleteAllCustom()
+                        custom = 0
+                    }
+                    ask = 0
+                }) { Text(if (ask == 1) "Сбросить" else "Удалить") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { ask = 0 }) { Text("Отмена") } },
+        )
+    }
 }
 
 @Composable
