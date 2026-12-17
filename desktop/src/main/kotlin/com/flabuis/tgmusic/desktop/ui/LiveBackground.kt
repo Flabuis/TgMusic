@@ -90,13 +90,16 @@ fun DriveLiveClock(playing: Boolean) {
                 last = now
                 if (playing) warm = (warm + dt / 1.5f).coerceAtMost(1f)
                 val ease = warm * warm * (3f - 2f * warm)
+                BassMeter.tick()
                 val targetBass = if (playing) BassMeter.bass * ease else 0f
                 val targetEnergy = if (playing) BassMeter.energy * ease else 0f
                 with(LiveClock) {
                     // fast attack, slower release: breathes with the kick
-                    bass += (targetBass - bass) * (if (targetBass > bass) 0.45f else 0.08f)
-                    energy += (targetEnergy - energy) * 0.1f
-                    mood += (BassMeter.mood - mood) * 0.02f
+                    // Same feel as the phone at 60 fps, but by time, not per frame:
+                    // on a 144 Hz monitor it would otherwise react twice as fast and twitch.
+                    bass += (targetBass - bass) * follow(dt, if (targetBass > bass) 36f else 5f)
+                    energy += (targetEnergy - energy) * follow(dt, 6.3f)
+                    mood += (BassMeter.mood - mood) * follow(dt, 1.2f)
                     time += dt * (0.12f + mood * 0.5f + energy * 0.15f)
                     kick += dt * bass * 2.2f
                 }
@@ -104,6 +107,9 @@ fun DriveLiveClock(playing: Boolean) {
         }
     }
 }
+
+/** Share of the gap to close this frame, for a smoothing rate given per second. */
+private fun follow(dt: Float, rate: Float) = 1f - kotlin.math.exp(-dt * rate)
 
 /** A few distinct colors from the album cover, made bright enough to glow on black. */
 @Composable
