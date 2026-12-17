@@ -110,8 +110,9 @@ jobs:
           mkdir -p out/tdlib-win
           cp $(find td/tdlib -name 'tdjni.dll') out/tdlib-win/
           VCPKG=$(cygpath -u "$VCPKG_INSTALLATION_ROOT")
-          cp "$VCPKG"/installed/x64-windows/bin/libcrypto*.dll "$VCPKG"/installed/x64-windows/bin/libssl*.dll \
-             "$VCPKG"/installed/x64-windows/bin/zlib1.dll out/tdlib-win/
+          # OpenSSL + zlib DLLs (names differ between vcpkg versions, so take all of them)
+          ls "$VCPKG"/installed/x64-windows/bin/
+          cp "$VCPKG"/installed/x64-windows/bin/*.dll out/tdlib-win/
           # MSVC runtime, so it works on PCs without the Visual C++ redistributable.
           for f in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
             cp "/c/Windows/System32/$f" out/tdlib-win/ || true
