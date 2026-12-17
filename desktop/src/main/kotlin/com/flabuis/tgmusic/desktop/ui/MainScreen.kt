@@ -74,6 +74,7 @@ import com.flabuis.tgmusic.desktop.RepeatMode
 import com.flabuis.tgmusic.desktop.Store
 import com.flabuis.tgmusic.desktop.Td
 import com.flabuis.tgmusic.desktop.Track
+import com.flabuis.tgmusic.desktop.Updater
 import kotlinx.coroutines.launch
 import org.drinkless.tdlib.TdApi
 
@@ -207,12 +208,25 @@ private fun Sidebar(channels: List<Channel>, current: Long?, onSelect: (Long) ->
             Spacer(Modifier.width(8.dp))
             Text("Выйти")
         }
-        Text(
-            "v${BuildInfo.VERSION}",
-            Modifier.padding(horizontal = 24.dp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-            fontSize = 11.sp,
-        )
+        val upd by Updater.state.collectAsState()
+        Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "v${BuildInfo.VERSION}" + when (upd) {
+                    Updater.State.Checking -> " · проверяю…"
+                    Updater.State.UpToDate -> " · последняя"
+                    else -> ""
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f),
+            )
+            if (Updater.supported) Text(
+                "Обновления",
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 11.sp,
+                modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable { Updater.checkNow() }.padding(4.dp),
+            )
+        }
     }
     if (confirmLogout) AlertDialog(
         onDismissRequest = { confirmLogout = false },

@@ -7,7 +7,7 @@ name: Desktop
 on:
   push:
     branches: [desktop-beta, "desktop/**"]
-    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", ".github/workflows/desktop.yml", ".github/scripts/pc_update.py"]
   workflow_dispatch:
 
 permissions:
@@ -176,6 +176,15 @@ jobs:
           (cd "$(dirname "$APPDIR")" && 7z a "$GITHUB_WORKSPACE/dist/TgMusic-PC-$VERSION-portable.zip" TgMusic >/dev/null)
           MSI=$(find desktop/build/compose/binaries -name '*.msi' | head -1)
           cp "$MSI" "dist/TgMusic-PC-$VERSION.msi"
+          # Delta update: manifest of all files + patch.zip with what changed since the previous PC release.
+          PREV=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" \
+            -q '[.[] | select(.tag_name | startswith("pc-v"))][0].tag_name' || true)
+          echo "previous: $PREV"
+          mkdir -p prev
+          if [ -n "$PREV" ]; then
+            gh release download "$PREV" -p manifest.json -D prev -R "$GITHUB_REPOSITORY" || true
+          fi
+          python .github/scripts/pc_update.py "$APPDIR" "$VERSION" dist prev/manifest.json
           ls -la dist
 
       - name: Publish beta

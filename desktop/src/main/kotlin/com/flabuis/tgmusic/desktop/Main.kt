@@ -28,6 +28,7 @@ import com.flabuis.tgmusic.desktop.ui.ApiKeysScreen
 import com.flabuis.tgmusic.desktop.ui.AuthScreen
 import com.flabuis.tgmusic.desktop.ui.MainScreen
 import com.flabuis.tgmusic.desktop.ui.TgMusicTheme
+import com.flabuis.tgmusic.desktop.ui.UpdateBanner
 import org.drinkless.tdlib.TdApi
 import java.io.File
 
@@ -80,6 +81,7 @@ fun main() {
         Lyrics.start()
         Td.init()
     }
+    Updater.start()
 
     application {
         val state = rememberWindowState(size = DpSize(1200.dp, 760.dp))
@@ -104,7 +106,12 @@ fun main() {
             window.minimumSize = java.awt.Dimension(900, 560)
             TgMusicTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    if (nativeError != null) Fatal(nativeError) else Root()
+                    Column(Modifier.fillMaxSize()) {
+                        UpdateBanner()
+                        Box(Modifier.weight(1f).fillMaxSize()) {
+                            if (nativeError != null) Fatal(nativeError) else Root()
+                        }
+                    }
                 }
             }
         }
