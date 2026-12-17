@@ -141,8 +141,8 @@ jobs:
           TD_COMMIT=$(grep -m1 'TD_COMMIT:' .github/workflows/tdlib.yml | awk '{print $2}')
           gh release download "tdlib-${TD_COMMIT:0:7}" -p tdlib.zip -R "$GITHUB_REPOSITORY"
           gh release download "${{ needs.tdlib.outputs.tag }}" -p tdlib-win.zip -R "$GITHUB_REPOSITORY"
-          unzip -q tdlib.zip
-          unzip -q tdlib-win.zip
+          7z x -y tdlib.zip >/dev/null
+          7z x -y tdlib-win.zip >/dev/null
           mkdir -p desktop/src/main/java desktop/resources/windows
           cp -r tdlib/java/* desktop/src/main/java/
           cp tdlib-win/*.dll desktop/resources/windows/
