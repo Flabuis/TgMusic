@@ -98,6 +98,7 @@ import com.flabuis.tgmusic.desktop.Td
 import com.flabuis.tgmusic.desktop.Track
 import com.flabuis.tgmusic.desktop.Updater
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.TdApi
 
 private val uiStore = Store("ui")
@@ -121,9 +122,11 @@ fun MainScreen() {
     // and show the tiny preview right away: the live background takes its colors from this.
     val cover by produceState<ImageBitmap?>(null, player.track?.mediaId) {
         val t = player.track ?: run { value = null; return@produceState }
+        // Never keep the previous song's cover: start from this song's preview (or nothing).
         value = t.mini?.let { Images.decode(it) }
-        val full = t.coverLarge?.let { Images.load(it) }
-            ?: t.coverSmall?.takeIf { it != t.coverLarge }?.let { Images.load(it) }
+        // An external album cover can hang in TDLib forever: don't wait for it more than a few seconds.
+        val full = t.coverLarge?.let { withTimeoutOrNull(6000) { Images.load(it) } }
+            ?: t.coverSmall?.takeIf { it != t.coverLarge }?.let { withTimeoutOrNull(6000) { Images.load(it) } }
         if (full != null) value = full
     }
     val tint = remember(cover) { cover?.let { Images.averageColor(it) } ?: Color(0xFF2A2140) }
@@ -441,9 +444,10 @@ private fun TrackRow(t: Track, playing: Boolean, onClick: () -> Unit) {
 fun TrackCover(t: Track?, size: Dp, large: Boolean, preloaded: ImageBitmap? = null) {
     val fileId = if (large) t?.coverLarge else t?.coverSmall ?: t?.coverLarge
     val img by produceState(preloaded ?: fileId?.let { Images.peek(it) }, fileId, preloaded) {
-        if (preloaded != null) return@produceState
-        if (value == null) value = t?.mini?.let { Images.decode(it) }
-        fileId?.let { id -> Images.load(id)?.let { value = it } }
+        if (preloaded != null) { value = preloaded; return@produceState }
+        // reset on every change, so a cover from the previous track never sticks
+        value = fileId?.let { Images.peek(it) } ?: t?.mini?.let { Images.decode(it) }
+        fileId?.let { id -> withTimeoutOrNull(8000) { Images.load(id) }?.let { value = it } }
     }
     val shape = RoundedCornerShape(if (large) 12.dp else 8.dp)
     val bmp = img

@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -18,7 +17,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 
 /**
  * Springs of Material 3 Expressive, the same as MotionScheme.expressive() in the phone app
- * (on the desktop that one isn't public yet, so the values are copied here).
+ * (on the desktop that API is still internal, so the values are copied here and used directly).
  * Spatial = position / size / scale, bounces a little. Effects = color / alpha, no bounce.
  */
 object Springs {
@@ -30,16 +29,6 @@ object Springs {
     fun <T> slowEffects(): FiniteAnimationSpec<T> = spring(dampingRatio = 1f, stiffness = 800f)
     /** Extra bouncy, for presses and the active lyric line. */
     fun <T> bouncy(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.45f, stiffness = 600f)
-}
-
-/** Handed to MaterialTheme, so sliders, switches, menus and the rest move the same way. */
-object ExpressiveMotion : MotionScheme {
-    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = Springs.spatial()
-    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = Springs.fastSpatial()
-    override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = Springs.slowSpatial()
-    override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = Springs.effects()
-    override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = Springs.fastEffects()
-    override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = Springs.slowEffects()
 }
 
 /** Squishes while pressed and springs back with a little bounce when released. */
