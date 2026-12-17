@@ -1,6 +1,24 @@
 package com.flabuis.tgmusic.desktop.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -99,8 +117,14 @@ fun MainScreen() {
     }
 
     // Background tinted with the color of the playing cover.
-    val cover by produceState<ImageBitmap?>(null, player.track?.coverLarge) {
-        value = player.track?.coverLarge?.let { Images.load(it) }
+    // The big cover often can't be fetched (external album art), so fall back to the small one,
+    // and show the tiny preview right away: the live background takes its colors from this.
+    val cover by produceState<ImageBitmap?>(null, player.track?.mediaId) {
+        val t = player.track ?: run { value = null; return@produceState }
+        value = t.mini?.let { Images.decode(it) }
+        val full = t.coverLarge?.let { Images.load(it) }
+            ?: t.coverSmall?.takeIf { it != t.coverLarge }?.let { Images.load(it) }
+        if (full != null) value = full
     }
     val tint = remember(cover) { cover?.let { Images.averageColor(it) } ?: Color(0xFF2A2140) }
     val animTint by animateColorAsState(tint, tween(900))
@@ -128,10 +152,27 @@ fun MainScreen() {
                     onPick = { showPicker = true },
                 )
                 val chat = channels.firstOrNull { it.id == current }
-                Box(Modifier.weight(1f).fillMaxHeight()) {
-                    if (chat != null) TrackList(chat) else EmptyHint { showPicker = true }
+                // Switching chats: the new list slides up and settles with a small bounce.
+                AnimatedContent(
+                    targetState = chat,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    contentKey = { it?.id },
+                    transitionSpec = {
+                        (fadeIn(Springs.effects()) + slideInVertically(Springs.spatial()) { it / 12 } +
+                            scaleIn(Springs.spatial(), initialScale = 0.97f))
+                            .togetherWith(fadeOut(Springs.fastEffects()) + scaleOut(Springs.fastSpatial(), targetScale = 0.98f))
+                    },
+                    label = "chat",
+                ) { c ->
+                    if (c != null) TrackList(c) else EmptyHint { showPicker = true }
                 }
-                if (showLyrics) LyricsPanel(Modifier.width(360.dp).fillMaxHeight())
+                AnimatedVisibility(
+                    visible = showLyrics,
+                    enter = expandHorizontally(Springs.spatial(), expandFrom = Alignment.Start) + fadeIn(Springs.effects()),
+                    exit = shrinkHorizontally(Springs.spatial(), shrinkTowards = Alignment.Start) + fadeOut(Springs.fastEffects()),
+                ) {
+                    LyricsPanel(Modifier.width(360.dp).fillMaxHeight())
+                }
             }
             PlayerBar(
                 cover = cover,
@@ -195,11 +236,17 @@ private fun Sidebar(channels: List<Channel>, current: Long?, onSelect: (Long) ->
         LazyColumn(Modifier.weight(1f)) {
             items(channels, key = { it.id }) { ch ->
                 val selected = ch.id == current
+                val bg by animateColorAsState(
+                    if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, Springs.effects(),
+                )
+                // the selected chat gets rounder, like the phone's expressive buttons
+                val corner by animateDpAsState(if (selected) 20.dp else 12.dp, Springs.fastSpatial())
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                        .clickable { onSelect(ch.id) }
+                    Modifier.animateItem(placementSpec = Springs.spatial())
+                        .fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(corner))
+                        .background(bg)
+                        .bouncyClickable { onSelect(ch.id) }
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -305,9 +352,11 @@ private fun TrackList(chat: Channel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            val playSource = remember { MutableInteractionSource() }
             FilledIconButton(
                 onClick = { if (shown.isNotEmpty()) Player.playList(shown, 0) },
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(48.dp).pressBounce(playSource, 0.85f, 1.06f),
+                interactionSource = playSource,
             ) { Icon(AppIcons.Play, "Слушать") }
             Spacer(Modifier.width(8.dp))
             IconButton(onClick = {
@@ -334,7 +383,9 @@ private fun TrackList(chat: Channel) {
             shown.isEmpty() -> Text("Ничего нет", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 itemsIndexed(shown, key = { _, t -> t.mediaId }) { i, t ->
-                    TrackRow(t, playing = t.mediaId == player.mediaId) { Player.playList(shown, i) }
+                    Box(Modifier.animateItem(fadeInSpec = Springs.effects(), placementSpec = Springs.spatial(), fadeOutSpec = Springs.fastEffects())) {
+                        TrackRow(t, playing = t.mediaId == player.mediaId) { Player.playList(shown, i) }
+                    }
                 }
             }
         }
@@ -353,10 +404,21 @@ private fun plural(n: Int): String {
 
 @Composable
 private fun TrackRow(t: Track, playing: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val bg by animateColorAsState(
+        when {
+            playing -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+            hovered -> Color.White.copy(alpha = 0.05f)
+            else -> Color.Transparent
+        },
+        Springs.effects(),
+    )
+    val corner by animateDpAsState(if (playing) 18.dp else 10.dp, Springs.fastSpatial())
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-            .background(if (playing) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
-            .clickable(onClick = onClick)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(corner))
+            .background(bg)
+            .bouncyClickable(source, pressed = 0.97f, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -405,28 +467,39 @@ private fun PlayerBar(cover: ImageBitmap?, lyricsShown: Boolean, onLyrics: () ->
     Surface(color = Color.Black.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth().height(92.dp)) {
         Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             // left: what's playing
-            Row(Modifier.width(300.dp), verticalAlignment = Alignment.CenterVertically) {
-                TrackCover(t, 60.dp, large = true, preloaded = cover)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(t?.title ?: "Ничего не играет", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        s.error ?: t?.artist ?: "",
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
-                        color = if (s.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            // New track: the old one drops away, the new one pops up with a bounce.
+            AnimatedContent(
+                targetState = t,
+                modifier = Modifier.width(300.dp),
+                contentKey = { it?.mediaId },
+                contentAlignment = Alignment.CenterStart,
+                transitionSpec = {
+                    (fadeIn(Springs.effects()) + slideInVertically(Springs.fastSpatial()) { it / 2 } +
+                        scaleIn(Springs.bouncy(), initialScale = 0.85f))
+                        .togetherWith(fadeOut(Springs.fastEffects()) + slideOutVertically(Springs.fastSpatial()) { -it / 3 })
+                },
+                label = "nowPlaying",
+            ) { tr ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TrackCover(tr, 60.dp, large = true, preloaded = cover.takeIf { tr?.mediaId == t?.mediaId })
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(tr?.title ?: "Ничего не играет", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            s.error ?: tr?.artist ?: "",
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                            color = if (s.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             // center: controls + seek
             Column(Modifier.weight(1f).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ToggleIcon(AppIcons.Shuffle, "Перемешать", s.shuffle) { Player.toggleShuffle() }
-                    IconButton(onClick = { Player.previous() }) { Icon(AppIcons.Previous, "Назад") }
-                    FilledIconButton(onClick = { Player.toggle() }, modifier = Modifier.size(46.dp)) {
-                        if (s.loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        else Icon(if (s.playing) AppIcons.Pause else AppIcons.Play, "Играть / пауза")
-                    }
-                    IconButton(onClick = { Player.next() }) { Icon(AppIcons.Next, "Дальше") }
+                    BouncyIcon(AppIcons.Previous, "Назад") { Player.previous() }
+                    PlayPauseButton(playing = s.playing, loading = s.loading) { Player.toggle() }
+                    BouncyIcon(AppIcons.Next, "Дальше") { Player.next() }
                     ToggleIcon(
                         if (s.repeat == RepeatMode.ONE) AppIcons.RepeatOne else AppIcons.Repeat,
                         "Повтор", s.repeat != RepeatMode.OFF,
@@ -510,12 +583,64 @@ private fun LiveMenu() {
 
 @Composable
 private fun ToggleIcon(icon: ImageVector, desc: String, on: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val tint by animateColorAsState(
+        if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, Springs.effects(),
+    )
+    // a little jump every time it's switched
+    val jump = remember { Animatable(1f) }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(on) {
+        if (first) { first = false; return@LaunchedEffect }
+        jump.snapTo(0.75f)
+        jump.animateTo(1f, Springs.bouncy())
+    }
     IconButton(
         onClick = onClick,
-        colors = IconButtonDefaults.iconButtonColors(
-            contentColor = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        ),
+        interactionSource = source,
+        modifier = Modifier.pressBounce(source, 0.85f, 1.08f).graphicsLayer { scaleX = jump.value; scaleY = jump.value },
+        colors = IconButtonDefaults.iconButtonColors(contentColor = tint),
     ) { Icon(icon, desc) }
+}
+
+@Composable
+private fun BouncyIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    IconButton(onClick = onClick, interactionSource = source, modifier = Modifier.pressBounce(source, 0.8f, 1.08f)) {
+        Icon(icon, desc)
+    }
+}
+
+/**
+ * Play / pause like on the phone: round while paused, a rounded square while playing,
+ * the icon swaps with a spin-and-pop, and the whole button squishes on press.
+ */
+@Composable
+private fun PlayPauseButton(playing: Boolean, loading: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val corner by animateDpAsState(if (playing) 14.dp else 25.dp, Springs.fastSpatial())
+    val width by animateDpAsState(if (playing) 58.dp else 50.dp, Springs.fastSpatial())
+    FilledIconButton(
+        onClick = onClick,
+        interactionSource = source,
+        shape = RoundedCornerShape(corner),
+        modifier = Modifier.size(width = width, height = 50.dp).pressBounce(source, 0.86f, 1.05f),
+    ) {
+        AnimatedContent(
+            targetState = if (loading) 2 else if (playing) 1 else 0,
+            transitionSpec = {
+                (scaleIn(Springs.bouncy(), initialScale = 0.4f) + fadeIn(Springs.fastEffects()))
+                    .togetherWith(scaleOut(Springs.fastSpatial(), targetScale = 0.4f) + fadeOut(Springs.fastEffects()))
+            },
+            label = "playIcon",
+        ) { st ->
+            when (st) {
+                2 -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                1 -> Icon(AppIcons.Pause, "Пауза")
+                else -> Icon(AppIcons.Play, "Играть")
+            }
+        }
+    }
 }
 
 // ---------------- lyrics ----------------
@@ -559,16 +684,23 @@ private fun SyncedLyrics(lines: List<com.flabuis.tgmusic.desktop.LyricLine>, pos
         itemsIndexed(lines) { i, line ->
             val active = i == current
             val color by animateColorAsState(
-                if (active) Color.White else Color.White.copy(alpha = if (i < current) 0.35f else 0.5f), tween(300)
+                if (active) Color.White else Color.White.copy(alpha = if (i < current) 0.35f else 0.5f), Springs.slowEffects()
             )
+            // the sung line grows with a soft bounce instead of jumping to a bigger font
+            val grow by animateFloatAsState(if (active) 1.14f else 1f, Springs.bouncy())
             Text(
                 line.text.ifBlank { "♪" },
                 color = color,
-                fontSize = if (active) 22.sp else 19.sp,
+                fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
                 lineHeight = 28.sp,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                    .clickable { scope.launch { Player.seek(line.timeMs) } }
+                modifier = Modifier.fillMaxWidth()
+                    .graphicsLayer {
+                        scaleX = grow; scaleY = grow
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                    }
+                    .clip(RoundedCornerShape(8.dp))
+                    .bouncyClickable(pressed = 0.97f) { scope.launch { Player.seek(line.timeMs) } }
                     .padding(vertical = 8.dp, horizontal = 4.dp),
             )
         }

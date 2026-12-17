@@ -20,6 +20,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Shader
 import com.flabuis.tgmusic.desktop.BassMeter
 import com.flabuis.tgmusic.desktop.Store
 import kotlinx.coroutines.Dispatchers
@@ -132,6 +138,7 @@ fun LiveBackground(
         FlowBackground(palette, modifier, intensity * userBrightness)
         return
     }
+    val paint = remember { ditherPaint() }
     // The clock is read only inside Canvas: each frame just redraws, nothing recomposes.
     Canvas(modifier.fillMaxSize()) {
         val time = LiveClock.time
@@ -151,15 +158,8 @@ fun LiveBackground(
             )
             val tinted = lerp(c, Color(0xFFFF5A36), (mood - 0.5f).coerceIn(0f, 0.35f))
             val radius = minSide * (0.55f + 0.08f * i) * (1f + bass * 0.35f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(tinted.copy(alpha = max(0f, glow).coerceAtMost(0.9f)), Color.Transparent),
-                    center = center,
-                    radius = radius,
-                ),
-                radius = radius,
-                center = center,
-            )
+            val a = max(0f, glow).coerceAtMost(0.9f)
+            glowCircle(paint, center, radius, tinted, GLOW_STOPS, GLOW_FALLOFF, a)
         }
     }
 }
@@ -173,6 +173,7 @@ private fun FlowBackground(palette: List<Color>, modifier: Modifier, strength: F
     val clouds = List(maxOf(5, palette.size)) { palette[it % palette.size] }
     val darkest = palette.minBy { it.luminance() }
     val brightest = palette.maxBy { it.luminance() }
+    val paint = remember { ditherPaint() }
     Canvas(modifier.fillMaxSize()) {
         val time = LiveClock.time
         val kick = LiveClock.kick
@@ -192,22 +193,46 @@ private fun FlowBackground(palette: List<Color>, modifier: Modifier, strength: F
             )
             val tinted = lerp(c, Color(0xFFFF5A36), (mood - 0.55f).coerceIn(0f, 0.25f))
             val radius = maxSide * (0.6f + 0.06f * (i % 3)) * (1f + bass * 0.22f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0f to tinted.copy(alpha = alpha),
-                    0.55f to tinted.copy(alpha = alpha * 0.55f),
-                    1f to Color.Transparent,
-                    center = center,
-                    radius = radius,
-                ),
-                radius = radius,
-                center = center,
-            )
+            glowCircle(paint, center, radius, tinted, FLOW_STOPS, FLOW_FALLOFF, alpha)
         }
         if (bass > 0.5f) {
             drawRect(brightest.copy(alpha = ((bass - 0.5f) * 0.25f * strength).coerceIn(0f, 0.15f)))
         }
     }
+}
+
+/*
+ * Soft blobs on a dark screen are where 8-bit color shows its steps: Compose's own gradient brush
+ * isn't dithered on the desktop, so a big dark glow turns into visible rings and streaks.
+ * Drawing through Skia with dithering on, and with a smooth (not linear) falloff, hides them.
+ */
+private val GLOW_STOPS = floatArrayOf(0f, 0.15f, 0.3f, 0.45f, 0.6f, 0.75f, 0.9f, 1f)
+private val GLOW_FALLOFF = smoothFalloff(GLOW_STOPS, 1.6f)
+private val FLOW_STOPS = floatArrayOf(0f, 0.2f, 0.4f, 0.55f, 0.7f, 0.85f, 1f)
+private val FLOW_FALLOFF = floatArrayOf(1f, 0.88f, 0.7f, 0.55f, 0.33f, 0.12f, 0f)
+
+/** (1 - t)^power, eased to exactly zero at the edge. */
+private fun smoothFalloff(stops: FloatArray, power: Float) = FloatArray(stops.size) {
+    val t = stops[it]
+    val v = Math.pow((1.0 - t), power.toDouble()).toFloat()
+    v * (1f - t * t * t)
+}
+
+private fun ditherPaint() = Paint().apply {
+    isAntiAlias = true
+    isDither = true
+}
+
+private fun DrawScope.glowCircle(
+    paint: Paint, center: Offset, radius: Float, color: Color,
+    stops: FloatArray, falloff: FloatArray, alpha: Float,
+) {
+    if (radius <= 0f || alpha <= 0f) return
+    val colors = IntArray(stops.size) { color.copy(alpha = (alpha * falloff[it]).coerceIn(0f, 1f)).toArgb() }
+    val shader = Shader.makeRadialGradient(center.x, center.y, radius, colors, stops)
+    paint.shader = shader
+    drawIntoCanvas { it.nativeCanvas.drawCircle(center.x, center.y, radius, paint) }
+    shader.close()
 }
 
 /**

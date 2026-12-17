@@ -1,6 +1,10 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.flabuis.tgmusic.desktop.ui
 
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -28,7 +32,7 @@ val TgColors = darkColorScheme(
 
 @Composable
 fun TgMusicTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = TgColors, content = content)
+    MaterialExpressiveTheme(colorScheme = TgColors, motionScheme = ExpressiveMotion, content = content)
 }
 
 fun formatTime(ms: Long): String {
