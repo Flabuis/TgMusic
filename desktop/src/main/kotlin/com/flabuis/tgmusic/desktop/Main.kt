@@ -91,7 +91,7 @@ fun main() {
                 exitApplication()
             },
             state = state,
-            title = "TgMusic",
+            title = "TgMusic ${BuildInfo.VERSION} (бета)",
             onKeyEvent = {
                 // Space = play / pause (text fields take it first), Ctrl+→ / Ctrl+← = next / previous.
                 if (it.type != KeyEventType.KeyDown) false
