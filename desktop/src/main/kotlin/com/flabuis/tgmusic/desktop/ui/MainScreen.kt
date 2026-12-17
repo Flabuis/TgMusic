@@ -26,6 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -100,12 +104,20 @@ fun MainScreen() {
     }
     val tint = remember(cover) { cover?.let { Images.averageColor(it) } ?: Color(0xFF2A2140) }
     val animTint by animateColorAsState(tint, tween(900))
+    val live by LiveSettings.enabled.collectAsState()
 
     Box(
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(animTint.copy(alpha = 0.55f).compositeOver(Color(0xFF141218)), Color(0xFF0E0D11)))
         )
     ) {
+        if (live) {
+            DriveLiveClock(player.playing)
+            val palette = rememberCoverPalette(cover, fallback = listOf(Color(0xFF4C2C8F), Color(0xFF1E3A8A)))
+            LiveBackground(palette, intensity = 0.8f)
+            // Lists and lyrics sit right on top of it: keep the text readable.
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
+        }
         Column(Modifier.fillMaxSize()) {
             Announcements()
             Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -446,6 +458,7 @@ private fun PlayerBar(cover: ImageBitmap?, lyricsShown: Boolean, onLyrics: () ->
             }
             // right: lyrics + volume
             Row(Modifier.width(260.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                LiveMenu()
                 ToggleIcon(AppIcons.Lyrics, "Текст", lyricsShown, onLyrics)
                 Spacer(Modifier.width(8.dp))
                 Icon(AppIcons.Volume, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -455,6 +468,41 @@ private fun PlayerBar(cover: ImageBitmap?, lyricsShown: Boolean, onLyrics: () ->
                     modifier = Modifier.width(140.dp).padding(start = 8.dp),
                     colors = SliderDefaults.colors(),
                 )
+            }
+        }
+    }
+}
+
+/** Live background: on/off, style and brightness. */
+@Composable
+private fun LiveMenu() {
+    val on by LiveSettings.enabled.collectAsState()
+    val style by LiveSettings.style.collectAsState()
+    val brightness by LiveSettings.brightness.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ToggleIcon(AppIcons.Wallpaper, "Живой фон", on) { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Row(
+                Modifier.width(260.dp).clickable { LiveSettings.setEnabled(!on) }.padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Живой фон", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Switch(checked = on, onCheckedChange = { LiveSettings.setEnabled(it) })
+            }
+            if (on) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                LiveStyle.entries.forEach { s ->
+                    DropdownMenuItem(
+                        text = { Text(s.title) },
+                        onClick = { LiveSettings.setStyle(s) },
+                        leadingIcon = { RadioButton(selected = s == style, onClick = { LiveSettings.setStyle(s) }) },
+                    )
+                }
+                Column(Modifier.width(260.dp).padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Text("Яркость", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(value = brightness, onValueChange = { LiveSettings.setBrightness(it) }, valueRange = 0.3f..1.8f)
+                }
             }
         }
     }

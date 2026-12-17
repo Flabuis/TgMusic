@@ -260,6 +260,7 @@ object Player {
                 return@fx
             }
             player.volume = curve(_state.value.volume)
+            BassMeter.attach(player)
             player.setOnReady {
                 val total = player.totalDuration.toMillis().toLong()
                 _state.update { s -> if (s.mediaId == track.mediaId) s.copy(durationMs = total, loading = false, playing = true) else s }
