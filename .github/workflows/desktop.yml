@@ -1,0 +1,193 @@
+# TgMusic for Windows (beta). Lives in the desktop/ folder, separate from the Android build.
+# 1) TDLib for Windows (tdjni.dll) is built once per TD_COMMIT and kept as a prerelease asset.
+# 2) The app is packaged: a portable zip (unzip and run TgMusic.exe) and an MSI installer.
+# Both are published as a prerelease, so the phone app's updater never sees them.
+name: Desktop
+
+on:
+  push:
+    branches: [desktop-beta, "desktop/**"]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Quick compile on Linux, so code errors show up in minutes, not after the long TDLib build.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: TDLib Java classes
+        run: |
+          TD_COMMIT=$(grep -m1 'TD_COMMIT:' .github/workflows/tdlib.yml | awk '{print $2}')
+          gh release download "tdlib-${TD_COMMIT:0:7}" -p tdlib.zip -R "$GITHUB_REPOSITORY"
+          unzip -q tdlib.zip
+          mkdir -p desktop/src/main/java
+          cp -r tdlib/java/* desktop/src/main/java/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Compile
+        working-directory: desktop
+        run: gradle compileKotlin --stacktrace
+
+  tdlib:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check if already built
+        id: check
+        run: |
+          TD_COMMIT=$(grep -m1 'TD_COMMIT:' .github/workflows/tdlib.yml | awk '{print $2}')
+          echo "commit=$TD_COMMIT" >> "$GITHUB_OUTPUT"
+          TAG="tdlib-win-${TD_COMMIT:0:7}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "TDLib $TAG already built."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.exists != 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Dependencies (vcpkg)
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          VCPKG=$(cygpath -u "$VCPKG_INSTALLATION_ROOT")
+          "$VCPKG/vcpkg.exe" install gperf:x64-windows openssl:x64-windows zlib:x64-windows
+
+      - name: Build TDLib
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          VCPKG_M=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")
+          TOOLCHAIN="$VCPKG_M/scripts/buildsystems/vcpkg.cmake"
+          git clone https://github.com/tdlib/td.git
+          cd td
+          git checkout "${{ steps.check.outputs.commit }}"
+          mkdir build && cd build
+          cmake -A x64 -DCMAKE_INSTALL_PREFIX:PATH=../example/java/td -DTD_ENABLE_JNI=ON \
+            -DCMAKE_TOOLCHAIN_FILE:FILEPATH="$TOOLCHAIN" ..
+          cmake --build . --target install --config Release --parallel 4
+          cd ../example/java
+          mkdir build && cd build
+          TD_DIR=$(cygpath -m "$(readlink -e ../td/lib/cmake/Td)")
+          cmake -A x64 -DCMAKE_INSTALL_PREFIX:PATH=../../../tdlib -DTd_DIR:PATH="$TD_DIR" \
+            -DCMAKE_TOOLCHAIN_FILE:FILEPATH="$TOOLCHAIN" ..
+          cmake --build . --target install --config Release --parallel 4
+          cd ../../..
+          find tdlib -maxdepth 3 | head -50
+
+      - name: Publish
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          mkdir -p out/tdlib-win
+          cp $(find td/tdlib -name 'tdjni.dll') out/tdlib-win/
+          VCPKG=$(cygpath -u "$VCPKG_INSTALLATION_ROOT")
+          cp "$VCPKG"/installed/x64-windows/bin/libcrypto*.dll "$VCPKG"/installed/x64-windows/bin/libssl*.dll \
+             "$VCPKG"/installed/x64-windows/bin/zlib1.dll out/tdlib-win/
+          # MSVC runtime, so it works on PCs without the Visual C++ redistributable.
+          for f in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+            cp "/c/Windows/System32/$f" out/tdlib-win/ || true
+          done
+          ls -la out/tdlib-win
+          cd out && 7z a ../tdlib-win.zip tdlib-win >/dev/null && cd ..
+          gh release create "${{ steps.check.outputs.tag }}" tdlib-win.zip -R "$GITHUB_REPOSITORY" \
+            --title "TDLib ${{ steps.check.outputs.tag }} (Windows x64)" \
+            --notes "tdjni.dll и библиотеки для TgMusic на ПК." \
+            --prerelease --latest=false
+
+  app:
+    needs: [check, tdlib]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: TDLib (Java classes + Windows DLLs)
+        run: |
+          TD_COMMIT=$(grep -m1 'TD_COMMIT:' .github/workflows/tdlib.yml | awk '{print $2}')
+          gh release download "tdlib-${TD_COMMIT:0:7}" -p tdlib.zip -R "$GITHUB_REPOSITORY"
+          gh release download "${{ needs.tdlib.outputs.tag }}" -p tdlib-win.zip -R "$GITHUB_REPOSITORY"
+          unzip -q tdlib.zip
+          unzip -q tdlib-win.zip
+          mkdir -p desktop/src/main/java desktop/resources/windows
+          cp -r tdlib/java/* desktop/src/main/java/
+          cp tdlib-win/*.dll desktop/resources/windows/
+          ls -la desktop/resources/windows
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Build
+        working-directory: desktop
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: gradle createDistributable packageMsi --stacktrace
+
+      - name: Package
+        id: pkg
+        run: |
+          VERSION="1.0.${{ github.run_number }}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          mkdir -p dist
+          APPDIR=$(find desktop/build/compose/binaries -type d -path '*app/TgMusic' | head -1)
+          echo "app dir: $APPDIR"
+          (cd "$(dirname "$APPDIR")" && 7z a "$GITHUB_WORKSPACE/dist/TgMusic-PC-$VERSION-portable.zip" TgMusic >/dev/null)
+          MSI=$(find desktop/build/compose/binaries -name '*.msi' | head -1)
+          cp "$MSI" "dist/TgMusic-PC-$VERSION.msi"
+          ls -la dist
+
+      - name: Publish beta
+        run: |
+          VERSION="${{ steps.pkg.outputs.version }}"
+          NOTES="$(git log -1 --pretty=%B | grep -vE '^(Co-Authored-By|Claude-Session):' | sed '/^$/N;/^\n$/D')"
+          gh release create "pc-v$VERSION" dist/* -R "$GITHUB_REPOSITORY" \
+            --target "${{ github.sha }}" \
+            --title "TgMusic для ПК $VERSION (бета)" \
+            --notes "$NOTES" \
+            --prerelease --latest=false
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TgMusic-PC
+          path: dist/*

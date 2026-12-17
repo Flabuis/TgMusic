@@ -1,0 +1,6 @@
+build/
+.gradle/
+.kotlin/
+# Copied by CI from the TDLib release
+src/main/java/org/drinkless/
+resources/
