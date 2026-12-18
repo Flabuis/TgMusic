@@ -4,6 +4,7 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix3x2fStack;
 import org.joml.Vector3fc;
@@ -121,6 +122,8 @@ final class WorldLyrics {
             // Size from distance: a line is LINE_HEIGHT blocks tall in the world.
             float px = (float) (LINE_HEIGHT * f / z * gh / 2);
             float scale = Math.min(6f, px / font.lineHeight);
+            // Up close a line would be wider than the screen: never more than 90% of it.
+            scale = Math.min(scale, gw * 0.9f / Math.max(1, font.width(l.text)));
             if (scale < 0.25f) continue;
 
             float a;
@@ -153,7 +156,15 @@ final class WorldLyrics {
         Vector3fc fwd = cam.forwardVector();
         Vector3fc up = cam.upVector();
         Vector3fc left = cam.leftVector();
-        Vec3 center = eye.add(fwd.x() * AHEAD, fwd.y() * AHEAD + 0.25, fwd.z() * AHEAD);
+        // Face in a wall: put the line in front of the block you're looking at, not inside or behind it.
+        // The crosshair target already knows the block (it reaches ~4.5 blocks, further than AHEAD).
+        double ahead = AHEAD;
+        HitResult hit = Minecraft.getInstance().hitResult;
+        if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
+            double d = hit.getLocation().distanceTo(eye);
+            if (d < AHEAD + 0.3) ahead = Math.max(0.8, d - 0.35);
+        }
+        Vec3 center = eye.add(fwd.x() * ahead, fwd.y() * ahead + 0.25 * ahead / AHEAD, fwd.z() * ahead);
 
         // Spots to try, in the camera's left/up plane: straight ahead first, then around it.
         double[][] offsets = {
@@ -163,10 +174,11 @@ final class WorldLyrics {
         Vec3 best = center;
         double bestGap = -1;
         for (double[] o : offsets) {
-            Vec3 p = center.add(left.x() * o[0] + up.x() * o[1], left.y() * o[0] + up.y() * o[1], left.z() * o[0] + up.z() * o[1]);
+            double k = ahead / AHEAD; // close to a wall: smaller steps around the spot
+            Vec3 p = center.add((left.x() * o[0] + up.x() * o[1]) * k, (left.y() * o[0] + up.y() * o[1]) * k, (left.z() * o[0] + up.z() * o[1]) * k);
             double gap = Double.MAX_VALUE;
             for (Line l : lines) if (l.dying < 0) gap = Math.min(gap, l.at.distanceTo(p));
-            if (gap >= MIN_GAP) {
+            if (gap >= MIN_GAP * k) {
                 best = p;
                 break;
             }
