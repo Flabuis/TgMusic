@@ -11,7 +11,7 @@ import net.minecraft.resources.Identifier;
 
 /**
  * TgMusic Lyrics: lyrics of the song playing in TgMusic (PC) in front of your eyes,
- * plus a mini player on K. Talks to TgMusic over 127.0.0.1, nothing leaves the PC.
+ * plus a mini player on K. J switches the lyrics: on screen, 3D in the world, hidden. Talks to TgMusic over 127.0.0.1, nothing leaves the PC.
  */
 public final class TgMusicClient implements ClientModInitializer {
     public static final String ID = "tgmusic";
@@ -38,7 +38,21 @@ public final class TgMusicClient implements ClientModInitializer {
             if (mc.gui.screen() == null) mc.gui.setScreen(new MiniPlayerScreen());
         }
         while (lyricsKey.consumeClick()) {
-            LyricsHud.visible = !LyricsHud.visible;
+            // On screen -> 3D in the world -> hidden -> on screen.
+            String next = switch (LyricsHud.mode) {
+                case "screen" -> "world";
+                case "world" -> "hidden";
+                default -> "screen";
+            };
+            LyricsHud.mode = next;
+            Link.mode(next);
+            if (mc.player != null) {
+                mc.gui.hud.setOverlayMessage(net.minecraft.network.chat.Component.literal(switch (next) {
+                    case "world" -> "Текст: 3D в мире";
+                    case "hidden" -> "Текст: спрятан";
+                    default -> "Текст: на экране";
+                }), false);
+            }
         }
     }
 }

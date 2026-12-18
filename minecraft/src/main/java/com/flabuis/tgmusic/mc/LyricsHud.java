@@ -13,9 +13,13 @@ import org.joml.Matrix3x2fStack;
  * The current line flies in from below with a little pop, the old one floats up and fades,
  * and the line fills with white as it is being sung. The next line waits underneath, dim.
  * A small card with the song name slides in at the top-left when the track changes.
+ * In "world" mode the lines hang in the world instead (see {@link WorldLyrics}).
  */
 public final class LyricsHud implements HudElement {
-    public static volatile boolean visible = true;
+    /** "screen" (lines over the screen), "world" (3D, pinned in the world) or "hidden". */
+    public static volatile String mode = "screen";
+
+    private final WorldLyrics world = new WorldLyrics();
 
     private static final long FLY_MS = 380;
     private static final long TOAST_MS = 4500;
@@ -35,7 +39,10 @@ public final class LyricsHud implements HudElement {
     @Override
     public void extractRenderState(GuiGraphicsExtractor g) {
         Cover.update();
-        if (!Link.connected) return;
+        if (!Link.connected) {
+            world.reset();
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
         long now = System.nanoTime() / 1_000_000L;
@@ -45,11 +52,21 @@ public final class LyricsHud implements HudElement {
             toastFor = track.id();
             toastAt = now;
         }
-        if (!visible) return;
+        String m = mode;
+        if (m.equals("hidden")) {
+            world.reset();
+            return;
+        }
         if (track != null) toast(g, font, track, now);
 
         Link.Lyrics lyrics = Link.lyrics;
         Link.Playback pb = Link.playback;
+        if (m.equals("world")) {
+            lineKey = "";
+            world.extract(g, font, track, lyrics, pb, now);
+            return;
+        }
+        world.reset();
         if (track == null || lyrics == null || pb == null) return;
         if (!lyrics.id().equals(track.id()) || !lyrics.status().equals("synced") || lyrics.lines().length == 0) return;
 

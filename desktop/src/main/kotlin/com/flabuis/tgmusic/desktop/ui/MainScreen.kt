@@ -805,6 +805,7 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
     val hotkeys by Hotkeys.enabled.collectAsState()
     val minecraft by MinecraftBridge.enabled.collectAsState()
     val games by MinecraftBridge.clients.collectAsState()
+    val mcMode by MinecraftBridge.mode.collectAsState()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Настройки") },
@@ -836,6 +837,21 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
                         )
                     }
                     Switch(checked = minecraft, onCheckedChange = { MinecraftBridge.setEnabled(it) })
+                }
+                if (minecraft) {
+                    val modes = listOf(
+                        "screen" to "На экране — строчки влетают над прицелом",
+                        "world" to "3D в мире — висят перед тобой, как таблички",
+                    )
+                    for ((value, label) in modes) Row(
+                        Modifier.fillMaxWidth().clickable { MinecraftBridge.setMode(value) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = mcMode == value, onClick = { MinecraftBridge.setMode(value) })
+                        Text(label, fontSize = 13.sp)
+                    }
+                    if (mcMode == "hidden") Text("Сейчас текст спрятан клавишей J в игре", fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {

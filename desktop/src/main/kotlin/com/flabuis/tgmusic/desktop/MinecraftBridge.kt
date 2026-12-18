@@ -39,8 +39,9 @@ import kotlin.math.abs
  *   {"type":"lyrics","id":..,"status":"loading"|"none"|"synced"|"plain","lines":[[ms,"text"],..],"plain":".."}
  *   {"type":"state","id":..,"playing":true,"positionMs":..,"durationMs":..}
  *   {"type":"stop"}   nothing is playing
+ *   {"type":"config","mode":"screen"|"world"|"hidden"}
  * mod -> TgMusic:
- *   {"cmd":"toggle"} {"cmd":"next"} {"cmd":"prev"} {"cmd":"seek","ms":12345}
+ *   {"cmd":"toggle"} {"cmd":"next"} {"cmd":"prev"} {"cmd":"seek","ms":12345} {"cmd":"mode","value":"world"}
  */
 object MinecraftBridge {
     private const val TAG = "Minecraft"
@@ -52,6 +53,19 @@ object MinecraftBridge {
 
     private val _enabled = MutableStateFlow(true)
     val enabled: StateFlow<Boolean> = _enabled
+
+    /** How the mod shows lyrics: "screen" (over the screen) or "world" (3D, hanging in the world). */
+    private val _mode = MutableStateFlow("screen")
+    val mode: StateFlow<String> = _mode
+
+    fun setMode(value: String, fromGame: Boolean = false) {
+        if (value !in setOf("screen", "world", "hidden")) return
+        _mode.value = value
+        if (value != "hidden") store.put("mcMode", value)
+        if (!fromGame) broadcast(config())
+    }
+
+    private fun config() = JSONObject().put("type", "config").put("mode", _mode.value)
 
     /** How many games are connected right now (shown in the settings). */
     private val _clients = MutableStateFlow(0)
@@ -70,6 +84,7 @@ object MinecraftBridge {
 
     fun init() {
         _enabled.value = store.getBoolean("minecraft", true)
+        _mode.value = store.getString("mcMode")?.takeIf { it == "screen" || it == "world" } ?: "screen"
         watchPlayer()
         if (_enabled.value) startServer()
     }
@@ -127,6 +142,7 @@ object MinecraftBridge {
         try {
             send(client, JSONObject().put("type", "hello").put("app", "TgMusic")
                 .put("version", BuildInfo.VERSION).put("protocol", PROTOCOL))
+            send(client, config())
             lastTrack?.let { send(client, it) }
             lastLyrics?.let { send(client, it) }
             (lastState ?: JSONObject().put("type", "stop")).let { send(client, it) }
@@ -152,6 +168,8 @@ object MinecraftBridge {
             "toggle" -> Player.toggle()
             "next" -> Player.next()
             "prev" -> Player.previous()
+            // J in the game cycles the mode: keep the setting here in step.
+            "mode" -> setMode(o.optString("value"), fromGame = true)
             "seek" -> {
                 val d = Player.state.value.durationMs
                 val ms = o.optLong("ms", -1)

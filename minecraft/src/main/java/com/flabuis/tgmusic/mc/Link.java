@@ -131,6 +131,10 @@ public final class Link {
             case "state" -> playback = new Playback(str(o, "id"), o.has("playing") && o.get("playing").getAsBoolean(),
                     num(o, "positionMs"), num(o, "durationMs"), System.nanoTime());
             case "stop" -> clear();
+            case "config" -> {
+                String m = str(o, "mode");
+                if (m.equals("screen") || m.equals("world") || m.equals("hidden")) LyricsHud.mode = m;
+            }
             default -> {
             }
         }
@@ -167,6 +171,11 @@ public final class Link {
         Playback p = playback;
         if (p != null) playback = new Playback(p.id(), p.playing(), ms, p.durationMs(), System.nanoTime());
         send("{\"cmd\":\"seek\",\"ms\":" + ms + "}");
+    }
+
+    /** Tells TgMusic the lyrics mode picked with J, so its setting stays the same. */
+    public static void mode(String value) {
+        send("{\"cmd\":\"mode\",\"value\":\"" + value + "\"}");
     }
 
     private static void send(String json) {
