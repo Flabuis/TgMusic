@@ -148,9 +148,6 @@ public final class LyricsHud implements HudElement {
         pose.translate(cx, y);
         pose.scale(scale, scale);
         int x = -w / 2;
-        // Soft dark plate behind the line, so it reads on snow and in the Nether alike.
-        int plateA = Math.round(((color >>> 24) / 255f) * 0x48);
-        if (plateA > 2) Draw.box(g, x - 5, -3, x + w + 5, font.lineHeight + 2, plateA << 24);
         g.text(font, text, x, 0, color, true);
         if (fillColor != -1 && progress > 0) {
             int n = Math.round(text.length() * progress);

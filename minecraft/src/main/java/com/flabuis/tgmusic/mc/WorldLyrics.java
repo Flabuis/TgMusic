@@ -195,8 +195,6 @@ final class WorldLyrics {
         pose.scale(scale, scale);
         int lx = -w / 2;
         int ty = -font.lineHeight / 2;
-        int plate = Math.round(a * 0x50);
-        if (plate > 2) Draw.box(g, lx - 4, ty - 3, lx + w + 4, ty + font.lineHeight + 2, plate << 24);
         g.text(font, text, lx, ty, Draw.alpha(0xA8A8A8, a), true);
         if (progress > 0) {
             int n = Math.min(text.length(), Math.round(text.length() * progress));
