@@ -42,6 +42,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import kotlin.math.roundToInt
+import com.flabuis.tgmusic.desktop.Hotkeys
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -223,6 +225,7 @@ private fun EmptyHint(onPick: () -> Unit) {
 @Composable
 private fun Sidebar(channels: List<Channel>, current: Long?, onSelect: (Long) -> Unit, onPick: () -> Unit) {
     var confirmLogout by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     Column(
         Modifier.width(250.dp).fillMaxHeight().background(Color.Black.copy(alpha = 0.25f)).padding(vertical = 12.dp)
     ) {
@@ -265,6 +268,11 @@ private fun Sidebar(channels: List<Channel>, current: Long?, onSelect: (Long) ->
             Spacer(Modifier.width(8.dp))
             Text("Выбрать чаты")
         }
+        TextButton(onClick = { showSettings = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Icon(AppIcons.Tune, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Настройки")
+        }
         TextButton(onClick = { confirmLogout = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
             Icon(AppIcons.Logout, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -290,6 +298,7 @@ private fun Sidebar(channels: List<Channel>, current: Long?, onSelect: (Long) ->
             )
         }
     }
+    if (showSettings) SettingsDialog { showSettings = false }
     if (confirmLogout) AlertDialog(
         onDismissRequest = { confirmLogout = false },
         title = { Text("Выйти из аккаунта?") },
@@ -779,5 +788,58 @@ private fun ChatPicker(onDismiss: () -> Unit) {
             ) { Text("Готово") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
+}
+
+
+// ---------------- settings ----------------
+
+@Composable
+private fun SettingsDialog(onDismiss: () -> Unit) {
+    val crossfade by Player.crossfadeSec.collectAsState()
+    val hotkeys by Hotkeys.enabled.collectAsState()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Настройки") },
+        text = {
+            Column(Modifier.width(420.dp)) {
+                Text("Кроссфейд", fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (crossfade == 0) "Выключен: треки идут друг за другом"
+                    else "Конец трека плавно перетекает в следующий за $crossfade сек",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = crossfade.toFloat(),
+                    onValueChange = { Player.setCrossfade(it.roundToInt()) },
+                    valueRange = 0f..12f,
+                    steps = 11,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Горячие клавиши везде", fontWeight = FontWeight.SemiBold)
+                        Text("Работают, даже когда окно свёрнуто", fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = hotkeys, onCheckedChange = { Hotkeys.setEnabled(it) })
+                }
+                Spacer(Modifier.height(8.dp))
+                val keys = listOf(
+                    "Медиаклавиши ⏯ ⏭ ⏮" to "пауза, следующий, предыдущий",
+                    "Ctrl + Alt + Пробел" to "пауза / играть",
+                    "Ctrl + Alt + PgDn" to "следующий трек",
+                    "Ctrl + Alt + PgUp" to "предыдущий трек",
+                    "Пробел (в окне)" to "пауза / играть",
+                )
+                for ((k, v) in keys) Row(Modifier.padding(vertical = 2.dp)) {
+                    Text(k, Modifier.width(190.dp), fontSize = 13.sp,
+                        color = if (hotkeys || k.startsWith("Пробел")) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+                    Text(v, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Готово") } },
     )
 }

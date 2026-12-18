@@ -279,6 +279,7 @@ object Updater {
             .redirectOutput(File(work, "apply.log"))
             .start()
 
+        Hotkeys.shutdown()
         Player.shutdown()
         Thread.sleep(400)
         exitProcess(0)

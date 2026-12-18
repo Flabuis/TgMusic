@@ -57,6 +57,22 @@ object Player {
     private var pos = -1
 
     @Volatile private var mp: MediaPlayer? = null
+    /** The previous track while it fades out under the new one. */
+    @Volatile private var fading: MediaPlayer? = null
+    private var fadeOutJob: Job? = null
+    private var fadeInJob: Job? = null
+    /** mediaId whose crossfade already started, so it fires once per track. */
+    @Volatile private var crossfadeFor: String? = null
+
+    /** Crossfade length in seconds, 0 = off. Same default as the phone app. */
+    private val _crossfadeSec = MutableStateFlow(6)
+    val crossfadeSec: StateFlow<Int> = _crossfadeSec
+
+    fun setCrossfade(sec: Int) {
+        val v = sec.coerceIn(0, 12)
+        _crossfadeSec.value = v
+        store.put("crossfade", v)
+    }
     private var loadJob: Job? = null
     private var prefetchJob: Job? = null
     @Volatile private var fxReady = false
@@ -71,6 +87,7 @@ object Player {
                 repeat = runCatching { RepeatMode.valueOf(store.getString("repeat") ?: "ALL") }.getOrDefault(RepeatMode.ALL),
             )
         }
+        _crossfadeSec.value = store.getInt("crossfade", 6).coerceIn(0, 12)
         startFx()
         scope.launch {
             while (isActive) {
@@ -79,8 +96,9 @@ object Player {
                     val cur = p.currentTime?.toMillis()?.toLong() ?: 0L
                     val total = p.totalDuration?.toMillis()?.takeIf { !it.isNaN() && !it.isInfinite() }?.toLong()
                     _state.update { s -> s.copy(positionMs = cur, durationMs = total ?: s.durationMs) }
+                    if (total != null) maybeCrossfade(cur, total)
                 }
-                delay(200)
+                delay(100)
             }
         }
     }
@@ -107,6 +125,69 @@ object Player {
         if (Platform.isFxApplicationThread()) block() else Platform.runLater(block)
     }
 
+    // ----- crossfade -----
+
+    private fun hasNext() = pos + 1 < order.size || _state.value.repeat == RepeatMode.ALL
+
+    /** Near the end of a track: start the next one under it instead of waiting for silence. */
+    private fun maybeCrossfade(cur: Long, total: Long) {
+        val fadeMs = _crossfadeSec.value * 1000L
+        val id = _state.value.mediaId ?: return
+        if (fadeMs <= 0 || crossfadeFor == id || _state.value.loading) return
+        if (_state.value.repeat == RepeatMode.ONE || !hasNext()) return
+        if (total < fadeMs * 2) return // short tracks just play out
+        if (total - cur > fadeMs) return
+        crossfadeFor = id
+        val old = mp ?: return
+        mp = null
+        fx { old.onEndOfMedia = null }
+        startFadeOut(old, total - cur)
+        next(auto = true, crossfade = true)
+    }
+
+    private fun startFadeOut(p: MediaPlayer, ms: Long) {
+        stopFading()
+        fading = p
+        fadeOutJob = scope.launch {
+            val steps = (ms / 50).coerceAtLeast(1)
+            for (i in 1..steps) {
+                val k = 1.0 - i.toDouble() / steps
+                fx { p.volume = curve(_state.value.volume) * k * k }
+                delay(50)
+            }
+            fx {
+                p.stop()
+                p.dispose()
+            }
+            if (fading === p) fading = null
+        }
+    }
+
+    private fun startFadeIn(p: MediaPlayer, ms: Long) {
+        fadeInJob?.cancel()
+        fadeInJob = scope.launch {
+            val steps = (ms / 50).coerceAtLeast(1)
+            for (i in 1..steps) {
+                val k = i.toDouble() / steps
+                fx { if (mp === p) p.volume = curve(_state.value.volume) * (1 - (1 - k) * (1 - k)) }
+                delay(50)
+            }
+            fx { if (mp === p) p.volume = curve(_state.value.volume) }
+        }
+    }
+
+    /** Cuts the fading-out track right away (manual skip, pause, new list). */
+    private fun stopFading() {
+        fadeOutJob?.cancel()
+        fadeInJob?.cancel()
+        val f = fading ?: return
+        fading = null
+        fx {
+            f.stop()
+            f.dispose()
+        }
+    }
+
     // ----- queue -----
 
     /** Plays [tracks] starting from [start]. */
@@ -115,6 +196,7 @@ object Player {
         queue = tracks
         buildOrder(start)
         pos = 0
+        stopFading()
         playCurrent()
     }
 
@@ -130,6 +212,8 @@ object Player {
             return
         }
         if (_state.value.playing) {
+            stopFading()
+            fx { p.volume = curve(_state.value.volume) }
             fx { p.pause() }
             _state.update { it.copy(playing = false) }
         } else {
@@ -138,8 +222,9 @@ object Player {
         }
     }
 
-    fun next(auto: Boolean = false) {
+    fun next(auto: Boolean = false, crossfade: Boolean = false) {
         if (order.isEmpty()) return
+        if (!crossfade) stopFading()
         if (auto && _state.value.repeat == RepeatMode.ONE) {
             seek(0)
             fx { mp?.play() }
@@ -154,7 +239,7 @@ object Player {
             if (_state.value.shuffle) buildOrder(order[pos])
             pos = if (_state.value.shuffle && order.size > 1) 1 else 0
         } else pos++
-        playCurrent()
+        playCurrent(crossfade)
     }
 
     fun previous() {
@@ -164,6 +249,7 @@ object Player {
             return
         }
         pos--
+        stopFading()
         playCurrent()
     }
 
@@ -209,15 +295,17 @@ object Player {
 
     // ----- loading and playing -----
 
-    private fun playCurrent() {
+    private fun playCurrent(crossfade: Boolean = false) {
         val track = queue.getOrNull(order.getOrNull(pos) ?: return) ?: return
         loadJob?.cancel()
+        fadeInJob?.cancel()
         val old = mp
         mp = null
         fx {
             old?.stop()
             old?.dispose()
         }
+        val fadeInMs = if (crossfade) _crossfadeSec.value * 1000L else 0L
         _state.update {
             it.copy(track = track, playing = false, loading = true, downloadProgress = 0f, positionMs = 0,
                 durationMs = track.duration * 1000L, error = null)
@@ -237,7 +325,7 @@ object Player {
                 return@launch
             }
             if (!isActive) return@launch
-            startMedia(track, playablePath)
+            startMedia(track, playablePath, fadeInMs)
             prefetchNext()
         }
     }
@@ -249,7 +337,7 @@ object Player {
         if (_state.value.mediaId == track.mediaId && order.size > 1) next(auto = false)
     }
 
-    private fun startMedia(track: Track, file: File) {
+    private fun startMedia(track: Track, file: File, fadeInMs: Long = 0) {
         fx {
             if (_state.value.mediaId != track.mediaId) return@fx
             val player = try {
@@ -259,12 +347,13 @@ object Player {
                 scope.launch { fail(track, "Не получилось открыть файл: ${e.message}") }
                 return@fx
             }
-            player.volume = curve(_state.value.volume)
+            player.volume = if (fadeInMs > 0) 0.0 else curve(_state.value.volume)
             BassMeter.attach(player)
             player.setOnReady {
                 val total = player.totalDuration.toMillis().toLong()
                 _state.update { s -> if (s.mediaId == track.mediaId) s.copy(durationMs = total, loading = false, playing = true) else s }
                 player.play()
+                if (fadeInMs > 0) startFadeIn(player, fadeInMs)
             }
             player.setOnEndOfMedia { scope.launch { next(auto = true) } }
             player.setOnError {
@@ -345,6 +434,7 @@ object Player {
     }
 
     fun shutdown() {
+        stopFading()
         fx {
             mp?.stop()
             mp?.dispose()

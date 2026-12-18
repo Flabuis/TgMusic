@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
@@ -80,6 +81,7 @@ fun main() {
         Player.init()
         Lyrics.start()
         Td.init()
+        Hotkeys.init()
     }
     Updater.start()
 
@@ -87,6 +89,7 @@ fun main() {
         val state = rememberWindowState(size = DpSize(1200.dp, 760.dp))
         Window(
             onCloseRequest = {
+                Hotkeys.shutdown()
                 Player.shutdown()
                 exitApplication()
             },
@@ -96,7 +99,8 @@ fun main() {
                 // Space = play / pause (text fields take it first), Ctrl+→ / Ctrl+← = next / previous.
                 if (it.type != KeyEventType.KeyDown) false
                 else when {
-                    it.key == Key.Spacebar -> { Player.toggle(); true }
+                    // Ctrl+Alt+Space is a global shortcut (Hotkeys), so only a bare Space here.
+                    it.key == Key.Spacebar && !it.isCtrlPressed && !it.isAltPressed -> { Player.toggle(); true }
                     it.isCtrlPressed && it.key == Key.DirectionRight -> { Player.next(); true }
                     it.isCtrlPressed && it.key == Key.DirectionLeft -> { Player.previous(); true }
                     else -> false

@@ -29,6 +29,8 @@ dependencies {
     implementation("org.json:json:20240303")
     // QR code for logging in by scanning it with the phone, like Telegram Desktop.
     implementation("com.google.zxing:core:3.5.3")
+    // Media keys and global shortcuts while the window is minimized.
+    implementation("com.github.kwhat:jnativehook:2.2.2")
     for (m in listOf("base", "graphics", "media")) {
         implementation("org.openjfx:javafx-$m:$fxVersion:$fxPlatform")
     }
