@@ -80,6 +80,7 @@ fun main() {
         Access.init()
         Player.init()
         Lyrics.start()
+        MinecraftBridge.init()
         Td.init()
         Hotkeys.init()
     }
@@ -90,6 +91,7 @@ fun main() {
         Window(
             onCloseRequest = {
                 Hotkeys.shutdown()
+                MinecraftBridge.shutdown()
                 Player.shutdown()
                 exitApplication()
             },

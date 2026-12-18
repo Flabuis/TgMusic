@@ -94,6 +94,7 @@ import com.flabuis.tgmusic.desktop.Library
 import com.flabuis.tgmusic.desktop.LyricsState
 import com.flabuis.tgmusic.desktop.Lyrics
 import com.flabuis.tgmusic.desktop.Player
+import com.flabuis.tgmusic.desktop.MinecraftBridge
 import com.flabuis.tgmusic.desktop.RepeatMode
 import com.flabuis.tgmusic.desktop.Store
 import com.flabuis.tgmusic.desktop.Td
@@ -802,6 +803,8 @@ private fun ChatPicker(onDismiss: () -> Unit) {
 private fun SettingsDialog(onDismiss: () -> Unit) {
     val crossfade by Player.crossfadeSec.collectAsState()
     val hotkeys by Hotkeys.enabled.collectAsState()
+    val minecraft by MinecraftBridge.enabled.collectAsState()
+    val games by MinecraftBridge.clients.collectAsState()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Настройки") },
@@ -819,6 +822,21 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
                     valueRange = 0f..12f,
                     steps = 11,
                 )
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Текст в Minecraft", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            when {
+                                !minecraft -> "Выключено: мод TgMusic Lyrics не подключится"
+                                games > 0 -> "Майн подключён: текст и мини-плеер работают"
+                                else -> "Ждёт мод TgMusic Lyrics, запусти майн"
+                            },
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = minecraft, onCheckedChange = { MinecraftBridge.setEnabled(it) })
+                }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
