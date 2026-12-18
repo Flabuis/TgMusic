@@ -278,7 +278,7 @@ object MinecraftBridge {
         return try {
             val color = Images.averageColor(bmp).toArgb() and 0xFFFFFF
             val src = Image.makeFromBitmap(bmp.asSkiaBitmap())
-            val size = 128
+            val size = 64 // the game's favicon texture wants exactly 64x64
             val surface = Surface.makeRasterN32Premul(size, size)
             // Center crop to a square, like the cover in the app.
             val side = minOf(src.width, src.height).toFloat()

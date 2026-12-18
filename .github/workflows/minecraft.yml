@@ -51,6 +51,14 @@ jobs:
             gh release create mc-dev -R "$GITHUB_REPOSITORY" --title "mc dev" --notes "служебное, удалится" --prerelease --latest=false
           gh release upload mc-dev api.txt build.log -R "$GITHUB_REPOSITORY" --clobber
 
+      # The build log as a release file, so errors can be read without signing in to GitHub.
+      - name: Build log
+        if: failure()
+        run: |
+          gh release view mc-dev -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create mc-dev -R "$GITHUB_REPOSITORY" --title "dev" --notes "служебное" --prerelease --latest=false
+          gh release upload mc-dev build.log -R "$GITHUB_REPOSITORY" --clobber
+
       - name: Publish
         if: success() && hashFiles('minecraft/.dump') == ''
         run: |

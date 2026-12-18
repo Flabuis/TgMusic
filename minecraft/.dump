@@ -1,1 +1,0 @@
-screens\.FaviconTexture$|client\.renderer\.texture\.[A-Za-z]+$|events\.GuiEventListener$|events\.AbstractContainerEventHandler$|platform\.InputConstants$|InputConstants\$Type$|client\.gui\.Hud$|platform\.cursor\.CursorType$|client\.gui\.screens\.Overlay$

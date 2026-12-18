@@ -42,7 +42,16 @@ jobs:
           gradle-version: "8.14.3"
       - name: Compile
         working-directory: desktop
-        run: gradle compileKotlin --stacktrace
+        run: |
+          set -o pipefail
+          gradle compileKotlin --stacktrace 2>&1 | tee ../desktop-check.log
+      # The compile log as a release file, so errors can be read without signing in to GitHub.
+      - name: Compile log
+        if: failure()
+        run: |
+          gh release view mc-dev -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create mc-dev -R "$GITHUB_REPOSITORY" --title "dev" --notes "служебное" --prerelease --latest=false
+          gh release upload mc-dev desktop-check.log -R "$GITHUB_REPOSITORY" --clobber
 
   tdlib:
     runs-on: windows-latest
