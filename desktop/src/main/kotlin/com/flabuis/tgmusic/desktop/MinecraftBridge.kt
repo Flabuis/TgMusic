@@ -59,7 +59,7 @@ object MinecraftBridge {
 
     private class Client(val socket: Socket, val out: BufferedWriter)
 
-    private val clients = CopyOnWriteArrayList<Client>()
+    private val sockets = CopyOnWriteArrayList<Client>()
     @Volatile private var server: ServerSocket? = null
     private var acceptJob: Job? = null
 
@@ -113,16 +113,16 @@ object MinecraftBridge {
         acceptJob?.cancel()
         runCatching { server?.close() }
         server = null
-        clients.forEach { runCatching { it.socket.close() } }
-        clients.clear()
+        sockets.forEach { runCatching { it.socket.close() } }
+        sockets.clear()
         _clients.value = 0
     }
 
     private fun serve(socket: Socket) {
         socket.tcpNoDelay = true
         val client = Client(socket, socket.getOutputStream().bufferedWriter(Charsets.UTF_8))
-        clients += client
-        _clients.value = clients.size
+        sockets += client
+        _clients.value = sockets.size
         Log.w(TAG, "game connected")
         try {
             send(client, JSONObject().put("type", "hello").put("app", "TgMusic")
@@ -140,8 +140,8 @@ object MinecraftBridge {
         } catch (e: Exception) {
             // game closed or the connection broke: nothing to do
         } finally {
-            clients -= client
-            _clients.value = clients.size
+            sockets -= client
+            _clients.value = sockets.size
             runCatching { socket.close() }
             Log.w(TAG, "game disconnected")
         }
@@ -168,14 +168,14 @@ object MinecraftBridge {
                 c.out.flush()
             }
         } catch (e: Exception) {
-            clients -= c
-            _clients.value = clients.size
+            sockets -= c
+            _clients.value = sockets.size
             runCatching { c.socket.close() }
         }
     }
 
     private fun broadcast(o: JSONObject) {
-        for (c in clients) send(c, o)
+        for (c in sockets) send(c, o)
     }
 
     // ----- what is playing -----
@@ -259,7 +259,7 @@ object MinecraftBridge {
                             .put("positionMs", s.positionMs)
                             .put("durationMs", s.durationMs)
                         lastState = msg
-                        if (clients.isNotEmpty()) broadcast(msg)
+                        if (sockets.isNotEmpty()) broadcast(msg)
                         sentPlaying = playing
                         sentId = id
                         sentPos = s.positionMs
