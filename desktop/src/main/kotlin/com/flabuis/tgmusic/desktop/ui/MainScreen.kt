@@ -685,6 +685,8 @@ private fun Hint(text: String) {
     }
 }
 
+private const val LYRIC_GROW = 1.14f
+
 @Composable
 private fun SyncedLyrics(lines: List<com.flabuis.tgmusic.desktop.LyricLine>, positionMs: Long) {
     val list = rememberLazyListState()
@@ -700,14 +702,16 @@ private fun SyncedLyrics(lines: List<com.flabuis.tgmusic.desktop.LyricLine>, pos
                 if (active) Color.White else Color.White.copy(alpha = if (i < current) 0.35f else 0.5f), Springs.slowEffects()
             )
             // the sung line grows with a soft bounce instead of jumping to a bigger font
-            val grow by animateFloatAsState(if (active) 1.14f else 1f, Springs.bouncy())
+            val grow by animateFloatAsState(if (active) LYRIC_GROW else 1f, Springs.bouncy())
             Text(
                 line.text.ifBlank { "♪" },
                 color = color,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
                 lineHeight = 28.sp,
-                modifier = Modifier.fillMaxWidth()
+                // Lines wrap at width / LYRIC_GROW, so the enlarged sung line still fits the panel
+                // (scaling doesn't re-wrap text, it just stretches it past the edge).
+                modifier = Modifier.fillMaxWidth(1f / LYRIC_GROW)
                     .graphicsLayer {
                         scaleX = grow; scaleY = grow
                         transformOrigin = TransformOrigin(0f, 0.5f)
