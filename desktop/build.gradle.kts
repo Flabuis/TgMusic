@@ -27,6 +27,8 @@ dependencies {
     implementation(compose.material3)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
     implementation("org.json:json:20240303")
+    // QR code for logging in by scanning it with the phone, like Telegram Desktop.
+    implementation("com.google.zxing:core:3.5.3")
     for (m in listOf("base", "graphics", "media")) {
         implementation("org.openjfx:javafx-$m:$fxVersion:$fxPlatform")
     }

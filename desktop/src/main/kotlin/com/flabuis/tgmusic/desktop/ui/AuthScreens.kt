@@ -1,5 +1,16 @@
 package com.flabuis.tgmusic.desktop.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,6 +88,7 @@ private fun AuthForm(
     button: String,
     password: Boolean = false,
     initial: String = "",
+    extra: (@Composable () -> Unit)? = null,
     onSubmit: suspend (String) -> Unit,
 ) {
     var value by remember(title) { mutableStateOf(initial) }
@@ -126,6 +138,61 @@ private fun AuthForm(
         Button(onClick = { submit() }, enabled = !busy && value.isNotBlank(), modifier = Modifier.fillMaxWidth().height(48.dp)) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(button)
         }
+        if (extra != null) {
+            Spacer(Modifier.height(8.dp))
+            extra()
+        }
+    }
+}
+
+/** Telegram-style login: scan the code in the phone's Telegram (Settings > Devices > Link Desktop Device). */
+@Composable
+private fun QrLoginScreen(link: String?, error: String?, onRetry: () -> Unit, onPhone: () -> Unit) {
+    CenterColumn {
+        Text("Вход по QR-коду", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(20.dp))
+        Box(
+            Modifier.size(260.dp).clip(RoundedCornerShape(20.dp)).background(Color.White).padding(14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                error != null -> Text(error, color = Color(0xFFB3261E), textAlign = TextAlign.Center)
+                link == null -> CircularProgressIndicator(color = Color(0xFF4C2C8F))
+                else -> QrCode(link, Modifier.fillMaxSize())
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(
+            "1. Открой Telegram на телефоне\n2. Настройки → Устройства → Подключить устройство\n3. Наведи камеру на код",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            lineHeight = 22.sp,
+        )
+        Spacer(Modifier.height(16.dp))
+        if (error != null) {
+            Button(onClick = onRetry) { Text("Повторить") }
+            Spacer(Modifier.height(8.dp))
+        }
+        TextButton(onClick = onPhone) { Text("Войти по номеру телефона") }
+    }
+}
+
+/** Draws [text] as a QR code. The link changes every ~30 s; TDLib sends the new one by itself. */
+@Composable
+private fun QrCode(text: String, modifier: Modifier) {
+    val matrix = remember(text) {
+        QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0))
+    }
+    Canvas(modifier) {
+        val n = matrix.width
+        val cell = size.minDimension / n
+        val offset = (size.minDimension - cell * n) / 2
+        for (y in 0 until n) for (x in 0 until n) {
+            if (matrix.get(x, y)) drawRect(
+                Color(0xFF141218),
+                topLeft = Offset(offset + x * cell, offset + y * cell),
+                size = Size(cell + 0.5f, cell + 0.5f),
+            )
+        }
     }
 }
 
@@ -164,13 +231,43 @@ fun ApiKeysScreen() {
 
 @Composable
 fun AuthScreen(state: TdApi.AuthorizationState?) {
+    // QR by default; the phone number form is one click away.
+    var byPhone by remember { mutableStateOf(false) }
+    var qrError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun requestQr() {
+        scope.launch {
+            try {
+                qrError = null
+                Td.send(TdApi.RequestQrCodeAuthentication(LongArray(0)))
+            } catch (e: TdException) {
+                qrError = humanError(e.error.message)
+            }
+        }
+    }
+
+    if (!byPhone && (state is TdApi.AuthorizationStateWaitPhoneNumber || state is TdApi.AuthorizationStateWaitOtherDeviceConfirmation)) {
+        LaunchedEffect(state is TdApi.AuthorizationStateWaitPhoneNumber) {
+            if (state is TdApi.AuthorizationStateWaitPhoneNumber) requestQr()
+        }
+        QrLoginScreen(
+            link = (state as? TdApi.AuthorizationStateWaitOtherDeviceConfirmation)?.link,
+            error = qrError,
+            onRetry = { requestQr() },
+            onPhone = { byPhone = true },
+        )
+        return
+    }
+
     when (state) {
         null, is TdApi.AuthorizationStateWaitTdlibParameters -> LoadingScreen("Запуск Telegram…")
-        is TdApi.AuthorizationStateWaitPhoneNumber -> AuthForm(
+        is TdApi.AuthorizationStateWaitPhoneNumber, is TdApi.AuthorizationStateWaitOtherDeviceConfirmation -> AuthForm(
             title = "Вход в Telegram",
             hint = "Номер телефона, на котором твои группы с музыкой",
             label = "Телефон, например +77001234567",
             button = "Дальше",
+            extra = { TextButton(onClick = { byPhone = false }) { Text("Войти по QR-коду") } },
         ) { Td.send(TdApi.SetAuthenticationPhoneNumber(it, TdApi.PhoneNumberAuthenticationSettings())) }
         is TdApi.AuthorizationStateWaitCode -> AuthForm(
             title = "Код",
