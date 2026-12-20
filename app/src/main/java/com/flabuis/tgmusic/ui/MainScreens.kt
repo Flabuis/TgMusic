@@ -173,6 +173,7 @@ private sealed interface Screen {
     data object Lyrics : Screen
     data class MixEditor(val pair: MixPair) : Screen
     data object Equalizer : Screen
+    data object Stats : Screen
     data object AnimeHome : Screen
     data class AnimePage(val result: AnimeResult, val resume: WatchEntry?) : Screen
     data class AnimeVideo(val title: String, val thumb: Int?, val card: BotMessage, val resume: WatchEntry?) : Screen
@@ -213,6 +214,7 @@ fun MainApp() {
                     onOpen = { push(Screen.Playlist(it)) },
                     onPick = { push(Screen.Picker) },
                     onSettings = { push(Screen.Settings) },
+                    onStats = { push(Screen.Stats) },
                 )
                 Screen.Picker -> PickerScreen(onDone = pop)
                 is Screen.Playlist -> PlaylistScreen(screen.channel, onBack = pop, onAdd = { push(Screen.AddMusic(screen.channel)) })
@@ -225,6 +227,7 @@ fun MainApp() {
                 is Screen.MixEditor -> MixEditorScreen(screen.pair, onBack = pop)
                 Screen.Settings -> SettingsScreen(onBack = pop, onOpenAnime = { push(Screen.AnimeHome) }, onOpenEq = { push(Screen.Equalizer) })
                 Screen.Equalizer -> EqualizerScreen(onBack = pop)
+                Screen.Stats -> StatsScreen(onBack = pop)
                 Screen.Lyrics -> LyricsScreen(onClose = pop)
                 Screen.AnimeHome -> AnimeHomeScreen(
                     onBack = pop,
@@ -302,7 +305,7 @@ private fun chatShape(chatId: Long): Shape = avatarShape(chatId.hashCode())
 // ---------- Home ----------
 
 @Composable
-private fun HomeScreen(onOpen: (Channel) -> Unit, onPick: () -> Unit, onSettings: () -> Unit) {
+private fun HomeScreen(onOpen: (Channel) -> Unit, onPick: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit) {
     val channels by Library.selected.collectAsState()
     LaunchedEffect(Unit) { Library.refreshTitles() }
     var menu by remember { mutableStateOf(false) }
@@ -353,6 +356,9 @@ private fun HomeScreen(onOpen: (Channel) -> Unit, onPick: () -> Unit, onSettings
                         }
                         ViewMenu(expanded = viewMenu, layout = layout, sort = sort, onDismiss = { viewMenu = false })
                     }
+                }
+                IconButton(onClick = onStats, shapes = IconButtonDefaults.shapes()) {
+                    Icon(AppIcons.Insights, "Итоги года")
                 }
                 IconButton(onClick = onSettings, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.Default.Settings, "Настройки")

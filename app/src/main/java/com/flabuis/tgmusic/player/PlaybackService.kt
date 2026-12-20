@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.flabuis.tgmusic.data.ListenStats
 import com.flabuis.tgmusic.data.MixCurves
 import com.flabuis.tgmusic.data.MixEdit
 import com.flabuis.tgmusic.data.MixEdits
@@ -188,6 +189,57 @@ class PlaybackService : MediaSessionService() {
         MixControl.preview = { id, at -> scope.launch { previewMix(id, at) } }
         MixControl.stop = { scope.launch { abortTransition(); session?.player?.pause() } }
         vibrateWithBass()
+        countListening()
+    }
+
+    // ---------- Listening stats (yearly report) ----------
+
+    /**
+     * Once a second: adds the time actually heard to the current track. A listen counts as
+     * a play after 30 seconds (or half of a short track); replaying with "repeat one" or
+     * jumping back to the start counts again.
+     */
+    private fun countListening() {
+        scope.launch {
+            var last = SystemClock.elapsedRealtime()
+            var key: String? = null
+            var heard = 0L
+            var counted = false
+            var lastPos = 0L
+            while (isActive) {
+                delay(1000)
+                val now = SystemClock.elapsedRealtime()
+                val dt = (now - last).coerceIn(0L, 3000L)
+                last = now
+                val p = session?.player
+                if (p == null || !p.isPlaying) {
+                    ListenStats.flush()
+                    continue
+                }
+                val item = p.currentMediaItem ?: continue
+                val pos = p.currentPosition
+                if (item.mediaId != key || (pos < 5000 && lastPos > pos + 10_000)) {
+                    key = item.mediaId
+                    heard = 0
+                    counted = false
+                }
+                lastPos = pos
+                heard += dt
+                val dur = p.duration
+                val needed = if (dur > 0 && dur != C.TIME_UNSET) minOf(30_000L, dur / 2) else 30_000L
+                val newPlay = !counted && heard >= needed
+                if (newPlay) counted = true
+                val meta = item.mediaMetadata
+                ListenStats.add(
+                    mediaId = item.mediaId,
+                    title = meta.title?.toString().orEmpty(),
+                    artist = meta.artist?.toString().orEmpty(),
+                    cover = meta.extras?.getInt(EXTRA_COVER_SMALL) ?: 0,
+                    deltaMs = dt,
+                    newPlay = newPlay,
+                )
+            }
+        }
     }
 
     // ---------- Bass vibration ----------
@@ -581,6 +633,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         MixControl.preview = null
         MixControl.stop = null
+        ListenStats.flush()
         scope.cancel()
         disarm()
         fadingOut?.release()
