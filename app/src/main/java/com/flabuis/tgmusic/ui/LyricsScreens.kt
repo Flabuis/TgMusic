@@ -121,6 +121,7 @@ private fun RadialGlowText(
     /** Karaoke: characters sung so far (read while drawing only), painted over in [sungColor]. */
     sung: (() -> Float)? = null,
     sungColor: Color = color,
+    sungGlow: Float = 1f,
 ) {
     val layout = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
     val origin = remember { FloatArray(2) }
@@ -201,7 +202,7 @@ private fun RadialGlowText(
                     drawContent()
                     val fill = sung ?: return@drawWithContent
                     val l = layout[0] ?: return@drawWithContent
-                    drawSung(l, fill(), sungColor)
+                    drawSung(l, fill(), sungColor, sungGlow * (1f - 0.6f * strength))
                 },
         )
     }
@@ -209,44 +210,61 @@ private fun RadialGlowText(
 
 /**
  * Paints the sung part of a line over it: whole visual lines that are done, and the current
- * one up to the sung character with a soft edge, so the fill glides instead of stepping.
+ * one up to the sung character with a short soft edge. The sung words glow, and the word
+ * being sung right now glows the most, so it's easy to see where the singer is.
+ * [glow] 0..1 fades the glow (the line that was just sung lets it go smoothly).
  */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSung(
     l: androidx.compose.ui.text.TextLayoutResult,
     chars: Float,
     color: Color,
+    glow: Float,
 ) {
     if (chars <= 0f) return
-    val len = l.layoutInput.text.length
+    val text = l.layoutInput.text
+    val len = text.length
     if (len == 0) return
+    val soft = if (glow > 0.01f) androidx.compose.ui.graphics.Shadow(color.copy(alpha = 0.55f * glow), blurRadius = 10.dp.toPx() * glow) else null
     if (chars >= len) {
-        drawText(l, color = color)
+        drawText(l, color = color, shadow = soft)
         return
     }
     val idx = chars.toInt().coerceIn(0, len - 1)
     val box = l.getBoundingBox(idx)
     val x = box.left + box.width * (chars - idx)
     val current = l.getLineForOffset(idx)
-    val edge = 28.dp.toPx()
+    val edge = 12.dp.toPx()
+    val front = Brush.horizontalGradient(listOf(color, color.copy(alpha = 0f)), startX = x - edge / 2, endX = x + edge / 2)
     for (ln in 0..current) {
         val top = l.getLineTop(ln)
         val bottom = l.getLineBottom(ln)
         if (ln < current) {
-            clipRect(left = 0f, top = top, right = size.width, bottom = bottom) { drawText(l, color = color) }
+            clipRect(left = 0f, top = top, right = size.width, bottom = bottom) { drawText(l, color = color, shadow = soft) }
         } else {
             clipRect(left = 0f, top = top, right = x + edge / 2, bottom = bottom) {
+                drawText(l, brush = front, shadow = soft)
+            }
+        }
+    }
+    // the word being sung: a second, stronger glow over just that word
+    if (glow > 0.01f) {
+        var start = idx
+        while (start > 0 && !text[start - 1].isWhitespace()) start--
+        if (l.getLineForOffset(start) == current) {
+            val left = l.getBoundingBox(start).left
+            clipRect(left = left - edge, top = l.getLineTop(current), right = x + edge / 2, bottom = l.getLineBottom(current)) {
                 drawText(
                     l,
-                    brush = Brush.horizontalGradient(
-                        listOf(color, color.copy(alpha = 0f)),
-                        startX = x - edge / 2,
-                        endX = x + edge / 2,
-                    ),
+                    brush = front,
+                    shadow = androidx.compose.ui.graphics.Shadow(color.copy(alpha = 0.9f * glow), blurRadius = 18.dp.toPx() * glow),
                 )
             }
         }
     }
 }
+
+/** Not-yet-sung part of a karaoke line: a dark, fully opaque shade of the text color. */
+private fun unsungColor(text: Color): Color = lerp(text, Color.Black, 0.62f).copy(alpha = 1f)
 
 /** Index of the line being sung right now (-1 before the first line). */
 private fun activeLine(lines: List<LyricLine>, posMs: Long): Int =
@@ -430,7 +448,8 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
                 val color by animateColorAsState(
                     when {
                         // karaoke: the line starts dim and fills up as it's sung
-                        isActive && karaoke -> textColor.copy(alpha = 0.4f)
+                        // solid, not see-through: the radial shadow behind must not show through the letters
+                        isActive && karaoke -> unsungColor(textColor)
                         isActive -> textColor
                         index < active -> textColor.copy(alpha = 0.5f)
                         else -> Color.Black.copy(alpha = 0.55f)
@@ -464,6 +483,7 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
                     tween(450),
                     label = "sungColor",
                 )
+                val sungGlow by animateFloatAsState(if (isActive) 1f else 0f, tween(450), label = "sungGlow")
                 val nextMs = lines.getOrNull(index + 1)?.timeMs
                 RadialGlowText(
                     line.text.ifBlank { "♪" },
@@ -478,6 +498,7 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
                         else -> null
                     },
                     sungColor = sungColor,
+                    sungGlow = sungGlow,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { PlayerConnection.seekTo(line.timeMs) }
@@ -640,7 +661,7 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
                         val sing = karaoke && line != null && line.text.isNotBlank()
                         RadialGlowText(
                             line?.text?.ifBlank { "♪" } ?: "♪",
-                            color = if (sing) idleText.copy(alpha = 0.4f) else idleText,
+                            color = if (sing) unsungColor(idleText) else idleText,
                             style = MaterialTheme.typography.displaySmallEmphasized,
                             strength = if (live) 1f else 0f,
                             fontWeight = FontWeight.Bold,
