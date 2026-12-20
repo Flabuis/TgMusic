@@ -7,6 +7,7 @@ import com.flabuis.tgmusic.data.CoverArt
 import com.flabuis.tgmusic.data.Downloads
 import com.flabuis.tgmusic.data.Equalizer
 import com.flabuis.tgmusic.data.Library
+import com.flabuis.tgmusic.data.ListenStats
 import com.flabuis.tgmusic.data.Lyrics
 import com.flabuis.tgmusic.data.Settings
 import com.flabuis.tgmusic.data.MixEdits
@@ -21,6 +22,7 @@ class TgMusicApp : Application() {
         super.onCreate()
         ApiConfig.init(this)
         Library.init(this)
+        ListenStats.init(this)
         CoverArt.init(this)
         Equalizer.init(this)
         AnimeHistory.init(this)
