@@ -150,7 +150,7 @@ object Lyrics {
     /** Saves hand-timed lyrics for a track and shows them right away if it's playing. */
     fun saveCustom(mediaId: String, lines: List<LyricLine>) {
         val sorted = lines.sortedBy { it.timeMs }
-        userFile(mediaId).writeText(sorted.joinToString("\n") { "[${lrcTime(it.timeMs)}]${it.text}" })
+        userFile(mediaId).writeText(sorted.joinToString("\n") { lrcLine(it) })
         if (_state.value.mediaId == mediaId) _state.value = TrackLyrics(mediaId, LyricsState.Ready(sorted, null, custom = true))
     }
 
@@ -158,6 +158,36 @@ object Lyrics {
     fun deleteCustom(mediaId: String) {
         userFile(mediaId).delete()
         if (_state.value.mediaId == mediaId) reloadCurrent()
+    }
+
+    /** One LRC line; word times go in as <mm:ss.xx> tags, so karaoke keeps them. */
+    fun lrcLine(line: LyricLine): String {
+        val words = line.words
+        if (words.isNullOrEmpty()) return "[${lrcTime(line.timeMs)}]${line.text}"
+        val sb = StringBuilder("[${lrcTime(line.timeMs)}]")
+        sb.append(line.text, 0, words.first().start.coerceIn(0, line.text.length))
+        for (w in words) {
+            sb.append('<').append(lrcTime(w.timeMs)).append('>')
+            sb.append(line.text, w.start.coerceIn(0, line.text.length), w.end.coerceIn(0, line.text.length))
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Text of an .lrc (or .txt) file. UTF-8 if it reads cleanly, otherwise Windows-1251,
+     * which old Russian .lrc files often use.
+     */
+    fun decodeFile(bytes: ByteArray): String {
+        val body = if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte())
+            bytes.copyOfRange(3, bytes.size) else bytes
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+        return try {
+            decoder.decode(java.nio.ByteBuffer.wrap(body)).toString()
+        } catch (e: java.nio.charset.CharacterCodingException) {
+            String(body, java.nio.charset.Charset.forName("windows-1251"))
+        }.replace("\r\n", "\n").replace('\r', '\n')
     }
 
     /** 83450 -> "01:23.45" */

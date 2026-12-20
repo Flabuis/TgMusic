@@ -4,6 +4,12 @@ package com.flabuis.tgmusic.ui
 
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalContext
+import com.flabuis.tgmusic.data.LyricWord
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -153,6 +159,8 @@ fun LyricsEditor(
         mutableStateOf(start)
     }
     val lines = remember(text) { splitLines(text) }
+    // Word times from an imported enhanced .lrc, by line text, with the line time they belong to.
+    var wordTimes by remember { mutableStateOf<Map<String, Pair<Long, List<LyricWord>>>>(emptyMap()) }
     val requestClose = { if (touched) askClose = true else onClose() }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -184,6 +192,7 @@ fun LyricsEditor(
                         if (parsed.isNotEmpty()) {
                             text = parsed.joinToString("\n") { it.text }
                             known = parsed.map { it.text to it.timeMs }
+                            wordTimes = parsed.mapNotNull { l -> l.words?.let { l.text to (l.timeMs to it) } }.toMap()
                         }
                         syncing = true
                     },
@@ -198,7 +207,14 @@ fun LyricsEditor(
                     },
                     onChange = { touched = true },
                     onSave = { times ->
-                        Lyrics.saveCustom(mediaId, lines.indices.map { LyricLine(times[it], lines[it]) })
+                        Lyrics.saveCustom(mediaId, lines.indices.map { i ->
+                            // word times move together with their line if it was shifted
+                            val words = wordTimes[lines[i]]?.let { (oldStart, ws) ->
+                                val shift = times[i] - oldStart
+                                ws.map { it.copy(timeMs = it.timeMs + shift) }
+                            }
+                            LyricLine(times[i], lines[i], words)
+                        })
                         onClose()
                     },
                 )
@@ -275,6 +291,26 @@ private fun TextStep(
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var importError by remember { mutableStateOf<String?>(null) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importError = null
+        val loaded = try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                // lyrics are tiny; anything huge is the wrong file
+                val bytes = input.readBytes()
+                if (bytes.size > 512 * 1024) null else Lyrics.decodeFile(bytes)
+            }
+        } catch (e: Exception) {
+            null
+        }
+        when {
+            loaded == null -> importError = "Не получилось прочитать файл"
+            loaded.isBlank() -> importError = "Файл пустой"
+            else -> onText(loaded.trim())
+        }
+    }
     val hasLrc = remember(text) { Lyrics.parseLrc(text).isNotEmpty() }
     val cleanable = remember(text) { text.lines().any { sectionTag.matches(it.trim()) } }
 
@@ -319,9 +355,9 @@ private fun TextStep(
             }
         }
 
-        // Quick tools: paste, clean up, and a note when a ready .lrc was pasted.
+        // Quick tools: paste, open a file, clean up, and a note when a ready .lrc was pasted.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -337,6 +373,17 @@ private fun TextStep(
                 Icon(AppIcons.Paste, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Вставить")
+            }
+            FilledTonalButton(
+                // .lrc has no proper file type on Android, so any file can be picked
+                onClick = { pickFile.launch(arrayOf("*/*")) },
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                modifier = Modifier.height(40.dp),
+            ) {
+                Icon(AppIcons.FileOpen, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Из файла .lrc")
             }
             AnimatedVisibility(
                 visible = cleanable,
@@ -354,10 +401,26 @@ private fun TextStep(
                     Text("Убрать [Припев]")
                 }
             }
-            Spacer(Modifier.weight(1f))
             if (text.isNotEmpty()) {
                 TextButton(onClick = { onText("") }) { Text("Очистить") }
             }
+        }
+
+        AnimatedVisibility(
+            visible = importError != null,
+            enter = expandVertically(snappy()) + fadeIn(),
+            exit = shrinkVertically(snappy()) + fadeOut(),
+        ) {
+            Text(
+                importError.orEmpty(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .clickable { importError = null }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
         }
 
         AnimatedVisibility(
