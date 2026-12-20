@@ -398,6 +398,8 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
     val active by remember(lines) { androidx.compose.runtime.derivedStateOf { activeLine(lines, posState.value) } }
     val textColor = rememberLyricsColor()
     val karaoke by Settings.karaoke.collectAsState()
+    // the song's own singing pace, measured once per lyrics
+    val tempo = remember(lines) { Karaoke.tempo(lines) }
     val listState = rememberLazyListState()
     val dragged by listState.interactionSource.collectIsDraggedAsState()
     var lastUserScroll by remember { mutableLongStateOf(0L) }
@@ -471,7 +473,7 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
                     fontWeight = FontWeight.Bold,
                     sung = when {
                         !karaoke || line.text.isBlank() -> null
-                        isActive -> ({ Karaoke.sungChars(line, nextMs, posState.value) })
+                        isActive -> ({ Karaoke.sungChars(line, nextMs, posState.value, tempo) })
                         index == active - 1 -> ({ Float.MAX_VALUE })
                         else -> null
                     },
@@ -621,6 +623,7 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
             val idleText = rememberLyricsColor()
             val karaoke by Settings.karaoke.collectAsState()
             val synced = (lyrics as? LyricsState.Ready)?.synced
+            val tempo = remember(synced) { synced?.let { Karaoke.tempo(it) } ?: Karaoke.DEFAULT_SYLLABLE_MS }
             if (synced != null) {
                 val active by remember(synced) { androidx.compose.runtime.derivedStateOf { activeLine(synced, posState.value) } }
                 AnimatedContent(
@@ -643,7 +646,7 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
                             fontWeight = FontWeight.Bold,
                             sung = if (sing && line != null) {
                                 val nextMs = synced.getOrNull(i + 1)?.timeMs
-                                ({ Karaoke.sungChars(line, nextMs, posState.value) })
+                                ({ Karaoke.sungChars(line, nextMs, posState.value, tempo) })
                             } else null,
                             sungColor = idleText,
                         )
