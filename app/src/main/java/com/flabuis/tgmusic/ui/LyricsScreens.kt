@@ -202,7 +202,7 @@ private fun RadialGlowText(
                     drawContent()
                     val fill = sung ?: return@drawWithContent
                     val l = layout[0] ?: return@drawWithContent
-                    drawSung(l, fill(), sungColor, sungGlow)
+                    drawSung(l, fill(), sungColor, sungGlow * (1f - 0.6f * strength))
                 },
         )
     }
@@ -262,6 +262,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSung(
         }
     }
 }
+
+/** Not-yet-sung part of a karaoke line: a dark, fully opaque shade of the text color. */
+private fun unsungColor(text: Color): Color = lerp(text, Color.Black, 0.62f).copy(alpha = 1f)
 
 /** Index of the line being sung right now (-1 before the first line). */
 private fun activeLine(lines: List<LyricLine>, posMs: Long): Int =
@@ -445,7 +448,8 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
                 val color by animateColorAsState(
                     when {
                         // karaoke: the line starts dim and fills up as it's sung
-                        isActive && karaoke -> textColor.copy(alpha = 0.28f)
+                        // solid, not see-through: the radial shadow behind must not show through the letters
+                        isActive && karaoke -> unsungColor(textColor)
                         isActive -> textColor
                         index < active -> textColor.copy(alpha = 0.5f)
                         else -> Color.Black.copy(alpha = 0.55f)
@@ -657,7 +661,7 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
                         val sing = karaoke && line != null && line.text.isNotBlank()
                         RadialGlowText(
                             line?.text?.ifBlank { "♪" } ?: "♪",
-                            color = if (sing) idleText.copy(alpha = 0.28f) else idleText,
+                            color = if (sing) unsungColor(idleText) else idleText,
                             style = MaterialTheme.typography.displaySmallEmphasized,
                             strength = if (live) 1f else 0f,
                             fontWeight = FontWeight.Bold,
