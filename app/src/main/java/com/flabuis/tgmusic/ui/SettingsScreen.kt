@@ -457,6 +457,26 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAnime: () -> Unit, onOpenEq: () -> 
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
             Spacer(Modifier.height(12.dp))
+            val karaoke by Settings.karaoke.collectAsState()
+            Section("Караоке") {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { Settings.setKaraoke(!karaoke) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Текущая строка в текстах заливается по мере пения. Если в тексте есть разметка " +
+                            "по словам, заливка идёт точно по ней, иначе темп прикидывается по слогам.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = karaoke, onCheckedChange = { Settings.setKaraoke(it) })
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
             Section("Аниме") {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(

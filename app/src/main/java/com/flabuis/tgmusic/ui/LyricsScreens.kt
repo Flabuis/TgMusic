@@ -14,6 +14,9 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -83,6 +86,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.palette.graphics.Palette
+import com.flabuis.tgmusic.data.Karaoke
 import com.flabuis.tgmusic.data.LyricLine
 import com.flabuis.tgmusic.data.Settings
 import androidx.compose.animation.core.RepeatMode
@@ -114,6 +118,9 @@ private fun RadialGlowText(
     strength: Float,
     modifier: Modifier = Modifier,
     fontWeight: FontWeight? = null,
+    /** Karaoke: characters sung so far (read while drawing only), painted over in [sungColor]. */
+    sung: (() -> Float)? = null,
+    sungColor: Color = color,
 ) {
     val layout = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
     val origin = remember { FloatArray(2) }
@@ -189,8 +196,55 @@ private fun RadialGlowText(
                             drawText(l, color = Color.Black.copy(alpha = amount * 0.16f * (1.1f - k)))
                         }
                     }
+                }
+                .drawWithContent {
+                    drawContent()
+                    val fill = sung ?: return@drawWithContent
+                    val l = layout[0] ?: return@drawWithContent
+                    drawSung(l, fill(), sungColor)
                 },
         )
+    }
+}
+
+/**
+ * Paints the sung part of a line over it: whole visual lines that are done, and the current
+ * one up to the sung character with a soft edge, so the fill glides instead of stepping.
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSung(
+    l: androidx.compose.ui.text.TextLayoutResult,
+    chars: Float,
+    color: Color,
+) {
+    if (chars <= 0f) return
+    val len = l.layoutInput.text.length
+    if (len == 0) return
+    if (chars >= len) {
+        drawText(l, color = color)
+        return
+    }
+    val idx = chars.toInt().coerceIn(0, len - 1)
+    val box = l.getBoundingBox(idx)
+    val x = box.left + box.width * (chars - idx)
+    val current = l.getLineForOffset(idx)
+    val edge = 28.dp.toPx()
+    for (ln in 0..current) {
+        val top = l.getLineTop(ln)
+        val bottom = l.getLineBottom(ln)
+        if (ln < current) {
+            clipRect(left = 0f, top = top, right = size.width, bottom = bottom) { drawText(l, color = color) }
+        } else {
+            clipRect(left = 0f, top = top, right = x + edge / 2, bottom = bottom) {
+                drawText(
+                    l,
+                    brush = Brush.horizontalGradient(
+                        listOf(color, color.copy(alpha = 0f)),
+                        startX = x - edge / 2,
+                        endX = x + edge / 2,
+                    ),
+                )
+            }
+        }
     }
 }
 
@@ -343,6 +397,9 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
     // Recompose only when the line changes, not on every frame.
     val active by remember(lines) { androidx.compose.runtime.derivedStateOf { activeLine(lines, posState.value) } }
     val textColor = rememberLyricsColor()
+    val karaoke by Settings.karaoke.collectAsState()
+    // the song's own singing pace, measured once per lyrics
+    val tempo = remember(lines) { Karaoke.tempo(lines) }
     val listState = rememberLazyListState()
     val dragged by listState.interactionSource.collectIsDraggedAsState()
     var lastUserScroll by remember { mutableLongStateOf(0L) }
@@ -372,6 +429,8 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
                 // Spotify look: sung line white, already sung dimmed, upcoming dark.
                 val color by animateColorAsState(
                     when {
+                        // karaoke: the line starts dim and fills up as it's sung
+                        isActive && karaoke -> textColor.copy(alpha = 0.4f)
                         isActive -> textColor
                         index < active -> textColor.copy(alpha = 0.5f)
                         else -> Color.Black.copy(alpha = 0.55f)
@@ -399,12 +458,26 @@ private fun SyncedLyrics(lines: List<LyricLine>, posState: androidx.compose.runt
                 val lift by animateFloatAsState(if (isActive) 0f else 6f, spring(dampingRatio = 0.6f), label = "lineLift")
                 // Radial glow on the sung line only, when the live background is on.
                 val glowStrength by animateFloatAsState(if (isActive && glow) 1f else 0f, tween(450), label = "lineGlow")
+                // the line just sung keeps its fill and fades to "already sung", no jump
+                val sungColor by animateColorAsState(
+                    if (isActive) textColor else textColor.copy(alpha = 0.5f),
+                    tween(450),
+                    label = "sungColor",
+                )
+                val nextMs = lines.getOrNull(index + 1)?.timeMs
                 RadialGlowText(
                     line.text.ifBlank { "♪" },
                     color = color,
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                     strength = glowStrength,
                     fontWeight = FontWeight.Bold,
+                    sung = when {
+                        !karaoke || line.text.isBlank() -> null
+                        isActive -> ({ Karaoke.sungChars(line, nextMs, posState.value, tempo) })
+                        index == active - 1 -> ({ Float.MAX_VALUE })
+                        else -> null
+                    },
+                    sungColor = sungColor,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { PlayerConnection.seekTo(line.timeMs) }
@@ -548,7 +621,9 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
         ) {
             Spacer(Modifier.weight(1f))
             val idleText = rememberLyricsColor()
+            val karaoke by Settings.karaoke.collectAsState()
             val synced = (lyrics as? LyricsState.Ready)?.synced
+            val tempo = remember(synced) { synced?.let { Karaoke.tempo(it) } ?: Karaoke.DEFAULT_SYLLABLE_MS }
             if (synced != null) {
                 val active by remember(synced) { androidx.compose.runtime.derivedStateOf { activeLine(synced, posState.value) } }
                 AnimatedContent(
@@ -561,12 +636,19 @@ private fun IdleScreen(onWake: () -> Unit, enterModifier: Modifier) {
                 ) { i ->
                     Column {
                         // Same radial glow as on the lyrics screen, only on the current line.
+                        val line = synced.getOrNull(i)
+                        val sing = karaoke && line != null && line.text.isNotBlank()
                         RadialGlowText(
-                            synced.getOrNull(i)?.text?.ifBlank { "♪" } ?: "♪",
-                            color = idleText,
+                            line?.text?.ifBlank { "♪" } ?: "♪",
+                            color = if (sing) idleText.copy(alpha = 0.4f) else idleText,
                             style = MaterialTheme.typography.displaySmallEmphasized,
                             strength = if (live) 1f else 0f,
                             fontWeight = FontWeight.Bold,
+                            sung = if (sing && line != null) {
+                                val nextMs = synced.getOrNull(i + 1)?.timeMs
+                                ({ Karaoke.sungChars(line, nextMs, posState.value, tempo) })
+                            } else null,
+                            sungColor = idleText,
                         )
                         synced.getOrNull(i + 1)?.let {
                             Spacer(Modifier.height(16.dp))
