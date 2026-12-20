@@ -124,6 +124,11 @@ object Settings {
     fun setIdleBrightness(v: Float) { _idleBrightness.value = v; prefs().edit().putFloat("idle_brightness", v).apply() }
     fun setLyricsColor(argb: Int) { _lyricsColor.value = argb; prefs().edit().putInt("lyrics_color", argb).apply() }
 
+    private val _karaoke = MutableStateFlow(false)
+    /** Beta: the sung line fills up word by word, like karaoke. Off until turned on. */
+    val karaoke: StateFlow<Boolean> = _karaoke
+    fun setKaraoke(on: Boolean) { _karaoke.value = on; prefs().edit().putBoolean("karaoke", on).apply() }
+
     private val _bassVibration = MutableStateFlow(false)
     /** Phone vibrates on bass hits, stronger bass = stronger buzz. Off by default. */
     val bassVibration: StateFlow<Boolean> = _bassVibration
@@ -132,6 +137,7 @@ object Settings {
     fun init(context: Context) {
         ctx = context.applicationContext
         _bassVibration.value = prefs().getBoolean("bass_vibration", false)
+        _karaoke.value = prefs().getBoolean("karaoke", false)
         val layout = prefs().getString("home_layout", null)
         _homeLayout.value = HomeLayout.entries.firstOrNull { it.name == layout } ?: HomeLayout.GRID
         val sort = prefs().getString("home_sort", null)

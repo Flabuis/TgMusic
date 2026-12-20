@@ -22,7 +22,14 @@ import java.net.URL
 import java.net.URLEncoder
 import kotlin.math.abs
 
-data class LyricLine(val timeMs: Long, val text: String)
+/**
+ * One lyric line. [words] is filled only for "enhanced" LRC, where every word has its own
+ * time tag (`<00:12.34>word`): then karaoke follows the real singing instead of guessing.
+ */
+data class LyricLine(val timeMs: Long, val text: String, val words: List<LyricWord>? = null)
+
+/** A word of an enhanced LRC line: when it starts and where it sits in [LyricLine.text]. */
+data class LyricWord(val timeMs: Long, val start: Int, val end: Int)
 
 /** Lyrics state together with the track it belongs to. */
 data class TrackLyrics(val mediaId: String?, val state: LyricsState)
@@ -229,6 +236,45 @@ object Lyrics {
     }
 
     private val timeTag = Regex("""\[(\d+):(\d+)(?:[.:](\d+))?]""")
+    private val wordTag = Regex("""<(\d+):(\d+)(?:[.:](\d+))?>""")
+
+    private fun tagMs(m: MatchResult): Long {
+        val min = m.groupValues[1].toLong()
+        val sec = m.groupValues[2].toLong()
+        val frac = m.groupValues[3]
+        val ms = when (frac.length) {
+            0 -> 0L
+            1 -> frac.toLong() * 100
+            2 -> frac.toLong() * 10
+            else -> frac.take(3).toLong()
+        }
+        return min * 60_000 + sec * 1000 + ms
+    }
+
+    /**
+     * Strips word tags from a line and remembers where each word starts.
+     * A tag with no text after it (the last one) only marks the end of singing: it is kept
+     * as a word of zero length.
+     */
+    private fun splitWords(raw: String): Pair<String, List<LyricWord>?> {
+        val tags = wordTag.findAll(raw).toList()
+        if (tags.isEmpty()) return raw.trim() to null
+        val sb = StringBuilder(raw.substring(0, tags.first().range.first))
+        val words = mutableListOf<LyricWord>()
+        tags.forEachIndexed { i, t ->
+            val end = if (i + 1 < tags.size) tags[i + 1].range.first else raw.length
+            val piece = raw.substring(t.range.last + 1, end)
+            words += LyricWord(tagMs(t), sb.length, sb.length + piece.length)
+            sb.append(piece)
+        }
+        val full = sb.toString()
+        val lead = full.length - full.trimStart().length
+        val text = full.trim()
+        val shifted = words.map {
+            LyricWord(it.timeMs, (it.start - lead).coerceIn(0, text.length), (it.end - lead).coerceIn(0, text.length))
+        }
+        return text to shifted
+    }
 
     /** "[01:23.45] text" -> LyricLine(83450, "text"). Lines can have several time tags. */
     fun parseLrc(lrc: String): List<LyricLine> {
@@ -236,19 +282,8 @@ object Lyrics {
         for (line in lrc.lines()) {
             val tags = timeTag.findAll(line).toList()
             if (tags.isEmpty()) continue
-            val text = line.substring(tags.last().range.last + 1).trim()
-            for (t in tags) {
-                val min = t.groupValues[1].toLong()
-                val sec = t.groupValues[2].toLong()
-                val frac = t.groupValues[3]
-                val ms = when (frac.length) {
-                    0 -> 0L
-                    1 -> frac.toLong() * 100
-                    2 -> frac.toLong() * 10
-                    else -> frac.take(3).toLong()
-                }
-                out += LyricLine(min * 60_000 + sec * 1000 + ms, text)
-            }
+            val (text, words) = splitWords(line.substring(tags.last().range.last + 1))
+            for (t in tags) out += LyricLine(tagMs(t), text, words.takeIf { tags.size == 1 })
         }
         return out.sortedBy { it.timeMs }
     }
