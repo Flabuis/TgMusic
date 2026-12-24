@@ -75,6 +75,20 @@ object Td {
     /** New / edited messages in any chat (used to talk to bots). */
     val messageEvents: SharedFlow<TdApi.Object> = _messageEvents
 
+    private val watched = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    private val _watchedEvents = MutableSharedFlow<TdApi.Object>(extraBufferCapacity = 1024)
+    /**
+     * Message events (new, content, edited, deleted) of the chats passed to [watchChat] only.
+     * [messageEvents] carries every chat, so a burst from busy groups (e.g. right after start)
+     * can push a bot's answer out of its buffer; this one only sees the bot.
+     */
+    val watchedEvents: SharedFlow<TdApi.Object> = _watchedEvents
+    fun watchChat(chatId: Long) { watched += chatId }
+
+    private val _speedLimitedAt = MutableStateFlow(0L)
+    /** When Telegram last said it slows this account's downloads down (no Premium), or 0. */
+    val downloadSpeedLimitedAt: StateFlow<Long> = _speedLimitedAt
+
     private val _sendResults = MutableSharedFlow<Pair<Long, String?>>(extraBufferCapacity = 256)
     /** (temporary message id, error or null) when an outgoing message finished sending. */
     val sendResults: SharedFlow<Pair<Long, String?>> = _sendResults
@@ -110,8 +124,20 @@ object Td {
             is TdApi.UpdateFile -> _fileUpdates.tryEmit(obj.file)
             is TdApi.UpdateChatTitle -> Library.onTitleChanged(obj.chatId, obj.title)
             is TdApi.UpdateChatPhoto -> Library.onPhotoChanged(obj.chatId)
-            is TdApi.UpdateNewMessage, is TdApi.UpdateMessageContent, is TdApi.UpdateMessageEdited ->
+            is TdApi.UpdateNewMessage -> {
                 _messageEvents.tryEmit(obj)
+                if (obj.message.chatId in watched) _watchedEvents.tryEmit(obj)
+            }
+            is TdApi.UpdateMessageContent -> {
+                _messageEvents.tryEmit(obj)
+                if (obj.chatId in watched) _watchedEvents.tryEmit(obj)
+            }
+            is TdApi.UpdateMessageEdited -> {
+                _messageEvents.tryEmit(obj)
+                if (obj.chatId in watched) _watchedEvents.tryEmit(obj)
+            }
+            is TdApi.UpdateDeleteMessages -> if (obj.chatId in watched) _watchedEvents.tryEmit(obj)
+            is TdApi.UpdateSpeedLimitNotification -> if (!obj.isUpload) _speedLimitedAt.value = System.currentTimeMillis()
             is TdApi.UpdateMessageSendSucceeded -> _sendResults.tryEmit(obj.oldMessageId to null)
             is TdApi.UpdateMessageSendFailed -> _sendResults.tryEmit(obj.oldMessageId to obj.error.message)
         }

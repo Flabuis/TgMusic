@@ -17,6 +17,12 @@ data class WatchEntry(
     val durationMs: Long,
     val updated: Long,
     val watched: Set<Int>,
+    /** The bot's player message: "continue" starts from it without searching again. */
+    val botMessageId: Long = 0L,
+    /** Dubbing picked last time, chosen again by itself when the bot asks. */
+    val voice: String? = null,
+    /** Local copy of the poster (Telegram file ids change after a restart). */
+    val poster: String? = null,
 )
 
 object AnimeHistory {
@@ -35,13 +41,17 @@ object AnimeHistory {
                 WatchEntry(
                     title = o.getString("title"),
                     query = o.optString("query", o.getString("title")),
-                    thumbFileId = o.optInt("thumb", 0).takeIf { it != 0 },
+                    // Telegram file ids are only valid until the app restarts: the poster copy is what lasts.
+                    thumbFileId = null,
                     episode = o.optInt("episode", 1),
                     total = o.optInt("total", 0).takeIf { it > 0 },
                     positionMs = o.optLong("pos"),
                     durationMs = o.optLong("dur"),
                     updated = o.optLong("updated"),
                     watched = if (w == null) emptySet() else (0 until w.length()).map { w.getInt(it) }.toSet(),
+                    botMessageId = o.optLong("msg"),
+                    voice = o.optString("voice").takeIf { it.isNotEmpty() },
+                    poster = o.optString("poster").takeIf { it.isNotEmpty() },
                 )
             }.sortedByDescending { it.updated }
         } catch (e: Exception) {
@@ -53,7 +63,14 @@ object AnimeHistory {
 
     fun save(entry: WatchEntry) {
         val old = get(entry.title)
-        val merged = entry.copy(watched = (old?.watched.orEmpty()) + entry.watched)
+        val merged = entry.copy(
+            watched = (old?.watched.orEmpty()) + entry.watched,
+            botMessageId = entry.botMessageId.takeIf { it != 0L } ?: old?.botMessageId ?: 0L,
+            voice = entry.voice ?: old?.voice,
+            poster = entry.poster ?: old?.poster,
+            thumbFileId = entry.thumbFileId ?: old?.thumbFileId,
+            total = entry.total ?: old?.total,
+        )
         _entries.value = (listOf(merged) + _entries.value.filter { it.title != entry.title }).take(30)
         persist()
     }
@@ -72,6 +89,7 @@ object AnimeHistory {
                     .put("episode", e.episode).put("total", e.total ?: 0)
                     .put("pos", e.positionMs).put("dur", e.durationMs).put("updated", e.updated)
                     .put("watched", JSONArray(e.watched.toList()))
+                    .put("msg", e.botMessageId).put("voice", e.voice ?: "").put("poster", e.poster ?: "")
             )
         }
         prefs().edit().putString("history", arr.toString()).apply()
