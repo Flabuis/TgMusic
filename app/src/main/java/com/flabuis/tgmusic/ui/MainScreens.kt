@@ -114,7 +114,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.flabuis.tgmusic.anime.AnimeDownloadsScreen
 import com.flabuis.tgmusic.anime.AnimeHomeScreen
+import com.flabuis.tgmusic.anime.AnimeOfflineScreen
 import com.flabuis.tgmusic.anime.AnimePageScreen
 import com.flabuis.tgmusic.anime.AnimeResult
 import com.flabuis.tgmusic.anime.AnimeVideoScreen
@@ -176,7 +178,9 @@ private sealed interface Screen {
     data object Stats : Screen
     data object AnimeHome : Screen
     data class AnimePage(val result: AnimeResult, val resume: WatchEntry?) : Screen
-    data class AnimeVideo(val title: String, val thumb: Int?, val card: BotMessage, val resume: WatchEntry?) : Screen
+    data class AnimeVideo(val title: String, val thumb: Int?, val card: BotMessage?, val resume: WatchEntry?) : Screen
+    data object AnimeSaved : Screen
+    data class AnimeOffline(val title: String, val episode: Int, val startMs: Long) : Screen
 }
 
 @Composable
@@ -232,6 +236,9 @@ fun MainApp() {
                 Screen.AnimeHome -> AnimeHomeScreen(
                     onBack = pop,
                     onOpen = { r, resume -> push(Screen.AnimePage(r, resume)) },
+                    onContinue = { e -> push(Screen.AnimeVideo(e.title, e.thumbFileId, null, e)) },
+                    onOffline = { title, episode, pos -> push(Screen.AnimeOffline(title, episode, pos)) },
+                    onDownloads = { push(Screen.AnimeSaved) },
                 )
                 is Screen.AnimePage -> AnimePageScreen(
                     result = screen.result,
@@ -240,11 +247,21 @@ fun MainApp() {
                     onWatch = { card, resume -> push(Screen.AnimeVideo(screen.result.title, screen.result.thumbFileId, card, resume)) },
                 )
                 is Screen.AnimeVideo -> AnimeVideoScreen(screen.title, screen.thumb, screen.card, screen.resume, onBack = pop)
+                Screen.AnimeSaved -> AnimeDownloadsScreen(
+                    onBack = pop,
+                    onPlay = { d, start -> push(Screen.AnimeOffline(d.title, d.episode, start)) },
+                )
+                is Screen.AnimeOffline -> AnimeOfflineScreen(
+                    screen.title, screen.episode, screen.startMs,
+                    onBack = pop,
+                    // the offline screen gives way to the online one
+                    onOnline = { e -> pop(); push(Screen.AnimeVideo(e.title, null, null, e)) },
+                )
             }
             }
         }
         }
-        if (current != Screen.NowPlaying && current != Screen.Lyrics && current !is Screen.AnimeVideo) {
+        if (current != Screen.NowPlaying && current != Screen.Lyrics && current !is Screen.AnimeVideo && current !is Screen.AnimeOffline) {
             MiniPlayer(onOpen = { push(Screen.NowPlaying) })
         }
 

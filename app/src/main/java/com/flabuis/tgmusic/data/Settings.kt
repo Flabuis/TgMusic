@@ -197,7 +197,7 @@ object Downloads {
         Td.send(
             TdApi.OptimizeStorage(
                 0, 0, 0, 0,
-                arrayOf(TdApi.FileTypeAudio(), TdApi.FileTypeDocument(), TdApi.FileTypeThumbnail()),
+                arrayOf(TdApi.FileTypeAudio(), TdApi.FileTypeDocument(), TdApi.FileTypeThumbnail(), TdApi.FileTypeVideo()),
                 LongArray(0), LongArray(0), false, 20
             )
         )

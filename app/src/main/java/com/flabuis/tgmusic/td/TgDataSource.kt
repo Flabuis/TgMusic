@@ -14,7 +14,8 @@ import kotlin.math.min
 
 /**
  * Streams a Telegram file to ExoPlayer while TDLib downloads it.
- * URI format: tg://file/<fileId>
+ * URI format: tg://file/<fileId>, or tg://file/<fileId>?stream=1 for a file that should
+ * not keep downloading once the player lets go of it (anime episodes: hundreds of MB each).
  *
  * TDLib writes the file to disk in parts; we ask it to download starting from the
  * position the player needs and read the bytes as soon as they are on disk.
@@ -30,11 +31,13 @@ class TgDataSource : BaseDataSource(/* isNetwork = */ true) {
     private var raf: RandomAccessFile? = null
     private var rafPath: String? = null
     private var opened = false
+    private var keepAfterClose = true
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         fileId = dataSpec.uri.lastPathSegment?.toIntOrNull()
             ?: throw IOException("Bad Telegram URI: ${dataSpec.uri}")
+        keepAfterClose = dataSpec.uri.getQueryParameter("stream") != "1"
         transferInitializing(dataSpec)
 
         position = dataSpec.position
@@ -135,7 +138,8 @@ class TgDataSource : BaseDataSource(/* isNetwork = */ true) {
                 opened = false
                 transferEnded()
                 // Keep downloading the rest quietly, so next time the track plays from the phone.
-                if (fileId != 0) Td.sendAsync(TdApi.DownloadFile(fileId, 1, 0, 0, false))
+                // Streamed videos don't: whoever plays them decides what to keep.
+                if (fileId != 0 && keepAfterClose) Td.sendAsync(TdApi.DownloadFile(fileId, 1, 0, 0, false))
             }
         }
     }
@@ -149,6 +153,7 @@ class TgDataSource : BaseDataSource(/* isNetwork = */ true) {
         private const val POLL_MS = 40L
         private const val TIMEOUT_MS = 60_000L
 
-        fun uriFor(fileId: Int): Uri = Uri.parse("tg://file/$fileId")
+        fun uriFor(fileId: Int, stream: Boolean = false): Uri =
+            Uri.parse("tg://file/$fileId" + if (stream) "?stream=1" else "")
     }
 }
