@@ -65,11 +65,13 @@ class VoiceOption(val name: String, val episodes: String?, val views: String?, v
 
         /** The option for a dubbing picked before, by name ("AniLibria" matches "AniLibria.TV"). */
         fun match(options: List<VoiceOption>, name: String?): VoiceOption? {
-            val want = name?.lowercase()?.filter { it.isLetterOrDigit() }?.takeIf { it.isNotEmpty() } ?: return null
-            return options.firstOrNull { o ->
-                val have = o.name.lowercase().filter { it.isLetterOrDigit() }
-                have.isNotEmpty() && (have == want || have.startsWith(want) || want.startsWith(have))
-            }
+            fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+            val want = name?.let { norm(it) }?.takeIf { it.isNotEmpty() } ?: return null
+            return options.firstOrNull { norm(it.name) == want }
+                ?: options.firstOrNull { o ->
+                    val have = norm(o.name)
+                    have.length >= 3 && (have.startsWith(want) || want.startsWith(have))
+                }
         }
     }
 }

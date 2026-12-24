@@ -3,6 +3,7 @@
 package com.flabuis.tgmusic.anime
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn as AndroidOptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -102,6 +103,8 @@ fun AnimeVideoScreen(
     val position by rememberPlayerPosition(player)
     /** What this screen streamed from Telegram: file id -> remote id. */
     val streamed = remember { HashMap<Int, String>() }
+    /** The file in the player now: a bot answer without the video (a page flip) mustn't restart it. */
+    var playingId by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(Unit) {
         AnimeDownloads.ensureService()
@@ -221,7 +224,16 @@ fun AnimeVideoScreen(
                     busy = "Включаю ${auto.name}…"
                     AnimeBot.chooseVoice(first, auto)
                 }
-                if (target != null && got.episode != target) got = AnimeBot.goTo(got, target) { busy = it }
+                if (target != null && got.episode != target) {
+                    got = try {
+                        AnimeBot.goTo(got, target) { busy = it }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        notice = "Не нашёл серию $target, открыл ${got.episode ?: "первую"}"
+                        got
+                    }
+                }
                 got
             }
             if (resume != null && st.episode == resume.episode) pendingSeek = resume.positionMs
@@ -246,6 +258,8 @@ fun AnimeVideoScreen(
     val video = state?.video
     LaunchedEffect(video?.video?.id) {
         val v = video ?: return@LaunchedEffect
+        if (v.video.id == playingId) return@LaunchedEffect
+        playingId = v.video.id
         val local = AnimeDownloads.localFile(v)
         playingLocal = local != null
         if (local == null) {
@@ -269,6 +283,7 @@ fun AnimeVideoScreen(
     }
 
     FullscreenEffect(fullscreen)
+    BackHandler(enabled = fullscreen) { fullscreen = false }
 
     /** Queues this episode and, with [more], the next ones (the bot has to show each of them). */
     fun download(more: Int) {
@@ -511,7 +526,17 @@ fun AnimeVideoScreen(
                     var next = EpisodeState(AnimeBot.press(list.id, button) { it.video != null && it.video.video.id != old })
                     // Mid-episode: stay on it. At the start: the episode to continue.
                     val target = before?.episode ?: resume?.episode
-                    if (target != null && next.episode != target) next = AnimeBot.goTo(next, target) { busy = it }
+                    if (target != null && next.episode != target) {
+                        val got = next
+                        next = try {
+                            AnimeBot.goTo(got, target) { busy = it }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            notice = "В этой озвучке не нашёл серию $target"
+                            got
+                        }
+                    }
                     if (before != null && next.episode == before.episode) {
                         show(next, keepPosition = true)
                     } else {

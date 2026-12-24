@@ -142,12 +142,12 @@ internal fun FullscreenEffect(fullscreen: Boolean) {
 @Composable
 internal fun rememberPlayError(player: Player): State<String?> = produceState<String?>(null, player) {
     val listener = object : Player.Listener {
-        override fun onPlayerError(error: PlaybackException) {
-            value = if (error.cause?.message == "Файл нельзя скачать") "Telegram не даёт скачать это видео"
-            else "Видео не грузится. Проверь интернет"
-        }
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_READY) value = null
+        override fun onPlayerErrorChanged(error: PlaybackException?) {
+            value = when {
+                error == null -> null
+                error.cause?.message == "Файл нельзя скачать" -> "Telegram не даёт скачать это видео"
+                else -> "Видео не грузится. Проверь интернет"
+            }
         }
     }
     player.addListener(listener)

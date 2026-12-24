@@ -3,6 +3,7 @@
 package com.flabuis.tgmusic.anime
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn as AndroidOptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -291,6 +292,7 @@ fun AnimeOfflineScreen(
     }
 
     FullscreenEffect(fullscreen)
+    BackHandler(enabled = fullscreen) { fullscreen = false }
 
     Column(Modifier.fillMaxSize().background(if (fullscreen) Color.Black else Color.Transparent)) {
         if (!fullscreen) BackBar(onBack, title)
