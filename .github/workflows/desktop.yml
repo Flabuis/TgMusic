@@ -196,7 +196,9 @@ jobs:
           python .github/scripts/pc_update.py "$APPDIR" "$VERSION" dist prev/manifest.json
           ls -la dist
 
+      # Other branches only build: the result is in the run's artifacts, players don't get it.
       - name: Publish beta
+        if: github.ref == 'refs/heads/desktop-beta'
         run: |
           VERSION="${{ steps.pkg.outputs.version }}"
           NOTES="$(git log -1 --pretty=%B | grep -vE '^(Co-Authored-By|Claude-Session):' | sed '/^$/N;/^\n$/D')"

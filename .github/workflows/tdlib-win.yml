@@ -1,0 +1,118 @@
+# Builds TDLib (tdjni.dll) for Windows once and keeps it as a release asset.
+# If this TDLib version is already built, the job ends in seconds.
+#
+# The DLL has to load on Windows 7 too, so:
+#  - windows-2022, i.e. Visual Studio 2022. windows-latest already has Visual Studio 2026, and its
+#    C++ runtime (msvcp140.dll) calls functions that Windows only has since version 8;
+#  - the C++ runtime, OpenSSL and zlib are linked in: tdjni.dll needs nothing but Windows itself.
+name: TDLib for Windows
+
+on:
+  workflow_call:
+    outputs:
+      tag:
+        description: Release that holds tdlib-win.zip
+        value: ${{ jobs.build.outputs.tag }}
+  workflow_dispatch:
+  push:
+    branches: [desktop-beta, "desktop/**"]
+    paths: [".github/workflows/tdlib-win.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check if already built
+        id: check
+        run: |
+          TD_COMMIT=$(grep -m1 'TD_COMMIT:' .github/workflows/tdlib.yml | awk '{print $2}')
+          echo "commit=$TD_COMMIT" >> "$GITHUB_OUTPUT"
+          TAG="tdlib-win-static-${TD_COMMIT:0:7}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "TDLib $TAG already built."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.exists != 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Dependencies (vcpkg)
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          VCPKG=$(cygpath -u "$VCPKG_INSTALLATION_ROOT")
+          "$VCPKG/vcpkg.exe" install gperf:x64-windows openssl:x64-windows-static zlib:x64-windows-static
+          ls "$VCPKG/installed/x64-windows/tools/gperf" "$VCPKG/installed/x64-windows-static/lib"
+
+      - name: Build TDLib
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          VCPKG_M=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")
+          FLAGS=(
+            -A x64
+            -DCMAKE_TOOLCHAIN_FILE:FILEPATH="$VCPKG_M/scripts/buildsystems/vcpkg.cmake"
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          )
+          git clone https://github.com/tdlib/td.git
+          cd td
+          git checkout "${{ steps.check.outputs.commit }}"
+          mkdir build && cd build
+          cmake "${FLAGS[@]}" -DCMAKE_INSTALL_PREFIX:PATH=../example/java/td -DTD_ENABLE_JNI=ON \
+            -DBUILD_TESTING=OFF -DTD_ENABLE_MULTI_PROCESSOR_COMPILATION=ON \
+            -DGPERF_EXECUTABLE:FILEPATH="$VCPKG_M/installed/x64-windows/tools/gperf/gperf.exe" ..
+          # One part built against the DLL runtime would only fail at the very last link step.
+          if grep -rl --include='*.vcxproj' 'MultiThreadedDLL' .; then
+            echo "::error::these projects don't use the static C++ runtime"
+            exit 1
+          fi
+          cmake --build . --target install --config Release --parallel 2
+          cd ../example/java
+          mkdir build && cd build
+          TD_DIR=$(cygpath -m "$(readlink -e ../td/lib/cmake/Td)")
+          cmake "${FLAGS[@]}" -DCMAKE_INSTALL_PREFIX:PATH=../../../tdlib -DTd_DIR:PATH="$TD_DIR" ..
+          cmake --build . --target install --config Release --parallel 2
+          cd ../../..
+          find tdlib -maxdepth 3 | head -50
+
+      - name: Publish
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          mkdir -p out/tdlib-win
+          cp "$(find td/tdlib -name 'tdjni.dll' | head -1)" out/tdlib-win/
+          ls -la out/tdlib-win
+          # Nothing outside of Windows itself may be needed.
+          python -m pip install -q pefile
+          python - <<'PY'
+          import sys, pefile
+          pe = pefile.PE("out/tdlib-win/tdjni.dll")
+          dlls = sorted(e.dll.decode().lower() for e in pe.DIRECTORY_ENTRY_IMPORT)
+          print("imports:", ", ".join(dlls))
+          extra = [d for d in dlls if d.startswith(("api-ms-", "vcruntime", "msvcp", "ucrtbase", "lib", "zlib"))]
+          if extra:
+              sys.exit(f"::error::not static, still needs {extra}")
+          PY
+          cd out && 7z a ../tdlib-win.zip tdlib-win >/dev/null && cd ..
+          gh release create "${{ steps.check.outputs.tag }}" tdlib-win.zip -R "$GITHUB_REPOSITORY" \
+            --title "TDLib ${{ steps.check.outputs.tag }} (Windows 7+ x64)" \
+            --notes "tdjni.dll для TgMusic на ПК, работает с Windows 7, других DLL не требует." \
+            --prerelease --latest=false
