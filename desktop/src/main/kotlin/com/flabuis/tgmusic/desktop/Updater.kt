@@ -340,13 +340,17 @@ object Updater {
         throw IllegalStateException("слишком много перенаправлений")
     }
 
-    /** Waits for the app to close, copies the new files in, removes old ones, starts the app. ASCII only. */
+    /**
+     * Waits for the app to close, copies the new files in, removes old ones, starts the app. ASCII only.
+     * Has to work in PowerShell 2.0 (Windows 7): there is no `Get-ChildItem -File` there, and
+     * `foreach` over an empty result runs once with null, so both lists are always arrays.
+     */
     private val APPLY_PS1 = """
         param([int]${'$'}ProcId, [string]${'$'}Root, [string]${'$'}Staging, [string]${'$'}DeleteList, [string]${'$'}Exe)
         ${'$'}ErrorActionPreference = 'Continue'
         try { Wait-Process -Id ${'$'}ProcId -Timeout 30 -ErrorAction SilentlyContinue } catch {}
         Start-Sleep -Milliseconds 700
-        ${'$'}files = Get-ChildItem -LiteralPath ${'$'}Staging -Recurse -File
+        ${'$'}files = @(Get-ChildItem -LiteralPath ${'$'}Staging -Recurse | Where-Object { -not ${'$'}_.PSIsContainer })
         foreach (${'$'}f in ${'$'}files) {
             ${'$'}rel = ${'$'}f.FullName.Substring(${'$'}Staging.Length).TrimStart('\', '/')
             ${'$'}dst = Join-Path ${'$'}Root ${'$'}rel
@@ -358,7 +362,7 @@ object Updater {
             Write-Output "copied ${'$'}rel"
         }
         if (Test-Path -LiteralPath ${'$'}DeleteList) {
-            foreach (${'$'}line in (Get-Content -LiteralPath ${'$'}DeleteList -Encoding UTF8)) {
+            foreach (${'$'}line in [System.IO.File]::ReadAllLines(${'$'}DeleteList)) {
                 if (${'$'}line.Trim() -eq '') { continue }
                 ${'$'}p = Join-Path ${'$'}Root ${'$'}line
                 if (Test-Path -LiteralPath ${'$'}p) { Remove-Item -LiteralPath ${'$'}p -Force -ErrorAction SilentlyContinue; Write-Output "removed ${'$'}line" }

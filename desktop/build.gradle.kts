@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 
 plugins {
     kotlin("jvm") version "2.2.21"
@@ -74,13 +75,15 @@ compose.desktop {
         mainClass = "com.flabuis.tgmusic.desktop.MainKt"
         // Small heap: the app has to run on a 4 GB laptop next to a browser.
         jvmArgs += listOf("-Xmx384m", "-XX:+UseSerialGC", "-Dfile.encoding=UTF-8")
+        // Windows7.kt asks Java whether Aero is on; that class is internal.
+        jvmArgs += "--add-exports=java.desktop/sun.awt=ALL-UNNAMED"
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "TgMusic"
             packageVersion = appVersion
             description = "Музыка из твоих Telegram-групп"
             vendor = "Flabuis"
-            // tdjni.dll and the DLLs it needs (CI puts them in resources/windows).
+            // tdjni.dll (CI puts it in resources/windows).
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             modules("java.desktop", "java.logging", "java.prefs", "java.net.http", "jdk.unsupported", "jdk.crypto.ec", "java.naming")
             windows {
@@ -92,5 +95,22 @@ compose.desktop {
                 upgradeUuid = "6f1d1f4e-6b8a-4c55-9a0e-2b7c1c3f9d21"
             }
         }
+    }
+}
+
+// Windows 7 may not have the C++ runtime at all, and DLLs are looked up next to TgMusic.exe first.
+// Java brings that runtime along in runtime/bin, so a copy beside the exe is enough for every DLL.
+tasks.withType<AbstractJPackageTask>().configureEach {
+    if (name == "createDistributable") doLast {
+        val app = destinationDir.get().asFile.resolve("TgMusic")
+        val runtime = Regex("(api-ms-win-.*|ucrtbase|vcruntime140.*|msvcp140.*)\\.dll")
+        app.resolve("runtime/bin").listFiles { f -> runtime.matches(f.name) }.orEmpty()
+            .forEach { it.copyTo(app.resolve(it.name), overwrite = true) }
+    }
+    // The installer packs exactly that folder instead of putting together its own.
+    if (name == "packageMsi") {
+        val image = tasks.named<AbstractJPackageTask>("createDistributable")
+        dependsOn(image)
+        appImage.set(image.flatMap { it.destinationDir.dir("TgMusic") })
     }
 }

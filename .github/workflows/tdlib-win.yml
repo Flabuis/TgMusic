@@ -25,6 +25,10 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 300
+    # Two runs at once would build the same thing twice: the second waits and finds it ready.
+    concurrency:
+      group: tdlib-win
+      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
     defaults:

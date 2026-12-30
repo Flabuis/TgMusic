@@ -1,6 +1,6 @@
 # TgMusic для ПК (бета)
 
-Версия плеера для Windows. Отдельный Gradle-проект: Android-сборка в корне репо его не трогает.
+Версия плеера для Windows 7 SP1, 8, 10 и 11, только 64-битных. Отдельный Gradle-проект: Android-сборка в корне репо его не трогает.
 
 - Скачать: в Releases ищи `TgMusic для ПК … (бета)`. `portable.zip` — распаковал и запускай `TgMusic.exe`, ничего не устанавливается. `.msi` — обычный установщик.
 - Данные и лог: `%APPDATA%\TgMusic` (`log.txt` пригодится, если что-то сломалось).
@@ -9,4 +9,6 @@
 
 Пока нет: FLAC/OGG (играют MP3, M4A, AAC, WAV), эквалайзер, миксы, редактор текста, аниме, медиаклавиши.
 
-Сборка: workflow `Desktop` (`.github/workflows/desktop.yml`). TDLib для Windows собирается один раз и лежит в релизе `tdlib-win-…`.
+Сборка: workflow `Desktop` (`.github/workflows/desktop.yml`). TDLib для Windows собирается один раз (`tdlib-win.yml`) и лежит в релизе `tdlib-win-static-…`.
+
+Windows 7: особенности собраны в `Windows7.kt`. Перед выпуском `.github/scripts/win7_check.py` смотрит, что ни одна DLL не просит функций, которых в семёрке нет. Если проверка упала, виновата обычно новая версия библиотеки или Visual Studio на сервере сборки.

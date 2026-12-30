@@ -11,6 +11,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -22,6 +24,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.flabuis.tgmusic.desktop.ui.AccessScreen
@@ -31,6 +34,7 @@ import com.flabuis.tgmusic.desktop.ui.MainScreen
 import com.flabuis.tgmusic.desktop.ui.TgMusicTheme
 import com.flabuis.tgmusic.desktop.ui.UpdateBanner
 import org.drinkless.tdlib.TdApi
+import java.awt.GraphicsEnvironment
 import java.io.File
 
 /**
@@ -71,8 +75,16 @@ private fun loadNative(): String? {
     }
 }
 
+/** The usual window size, or less if the screen is small (old 1366x768 monitors). */
+private fun startSize(): DpSize {
+    val screen = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds // without the taskbar
+    return DpSize(minOf(1200, screen.width).dp, minOf(760, screen.height).dp)
+}
+
 fun main() {
-    Log.w("App", "start ${BuildInfo.VERSION}, java ${System.getProperty("java.version")}")
+    Windows7.prepare()
+    Log.w("App", "start ${BuildInfo.VERSION}, java ${System.getProperty("java.version")}, " +
+        "${System.getProperty("os.name")} ${System.getProperty("os.version")}")
     val nativeError = loadNative()
     if (nativeError == null) {
         ApiConfig.init()
@@ -87,7 +99,7 @@ fun main() {
     Updater.start()
 
     application {
-        val state = rememberWindowState(size = DpSize(1200.dp, 760.dp))
+        val state = rememberWindowState(size = remember { startSize() }, position = WindowPosition(Alignment.Center))
         Window(
             onCloseRequest = {
                 Hotkeys.shutdown()
@@ -110,6 +122,11 @@ fun main() {
             },
         ) {
             window.minimumSize = java.awt.Dimension(900, 560)
+            LaunchedEffect(Unit) {
+                repeat(2) { withFrameNanos { } } // the first frame may still switch to another renderer
+                Log.w("App", "drawing with ${window.renderApi}")
+                Windows7.followAero(window)
+            }
             TgMusicTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(Modifier.fillMaxSize()) {

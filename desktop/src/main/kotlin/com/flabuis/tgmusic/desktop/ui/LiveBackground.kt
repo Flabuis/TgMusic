@@ -28,6 +28,7 @@ import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Shader
 import com.flabuis.tgmusic.desktop.BassMeter
 import com.flabuis.tgmusic.desktop.Store
+import com.flabuis.tgmusic.desktop.Windows7
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -104,6 +105,7 @@ fun DriveLiveClock(playing: Boolean) {
                     kick += dt * bass * 2.2f
                 }
             }
+            Windows7.pace()
         }
     }
 }

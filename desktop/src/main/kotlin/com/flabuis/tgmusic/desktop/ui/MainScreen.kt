@@ -864,7 +864,7 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
                 }
                 Spacer(Modifier.height(8.dp))
                 val keys = listOf(
-                    "Медиаклавиши ⏯ ⏭ ⏮" to "пауза, следующий, предыдущий",
+                    "Медиаклавиши" to "пауза, следующий, предыдущий",
                     "Ctrl + Alt + Пробел" to "пауза / играть",
                     "Ctrl + Alt + PgDn" to "следующий трек",
                     "Ctrl + Alt + PgUp" to "предыдущий трек",
