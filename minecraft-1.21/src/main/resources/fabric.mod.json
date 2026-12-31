@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "tgmusic",
+  "version": "${version}",
+  "name": "TgMusic Lyrics",
+  "description": "Текст песни из TgMusic прямо перед глазами и мини-плеер в игре.",
+  "authors": [
+    "Flabuis"
+  ],
+  "contact": {
+    "sources": "https://github.com/Flabuis/TgMusic"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.flabuis.tgmusic.mc.TgMusicClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": ">=1.21 <=1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

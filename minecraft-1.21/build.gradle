@@ -1,0 +1,38 @@
+plugins {
+    id 'fabric-loom' version "${loom_version}"
+}
+
+version = "${project.mod_version}" + (System.getenv('BUILD_NUMBER') ? "+${System.getenv('BUILD_NUMBER')}" : '')
+group = project.maven_group
+base { archivesName = project.archives_base_name }
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    // Mojang's own names, so the code reads the same as in the 26.4 mod next door.
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+// The connection to TgMusic doesn't depend on the game version: one file for both mods.
+def shared = tasks.register('sharedSources', Copy) {
+    from('../minecraft/src/main/java') { include '**/Link.java' }
+    into layout.buildDirectory.dir('shared')
+}
+sourceSets.main.java.srcDir shared
+
+processResources {
+    from('../minecraft/src/main/resources') { include 'assets/**' }
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') { expand 'version': project.version }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 21
+    it.options.encoding = 'UTF-8'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}

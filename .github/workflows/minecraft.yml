@@ -1,11 +1,12 @@
-# TgMusic Lyrics: the Minecraft mod (folder minecraft/). Builds the jar and publishes it
-# as a prerelease "mc-v1.0.N", so neither the phone nor the PC updater ever sees it.
+# TgMusic Lyrics: the Minecraft mod, one jar per game version.
+# minecraft/ is for 26.4, minecraft-1.21/ for 1.21 and 1.21.1 (it borrows Link.java and the texts from minecraft/).
+# Published as a prerelease "mc-v1.0.N", so neither the phone nor the PC updater ever sees it.
 name: Minecraft mod
 
 on:
   push:
     branches: [desktop-beta, "desktop/**"]
-    paths: ["minecraft/**", ".github/workflows/minecraft.yml", ".github/scripts/mc_api_dump.py"]
+    paths: ["minecraft/**", "minecraft-1.21/**", ".github/workflows/minecraft.yml", ".github/scripts/mc_api_dump.py"]
   workflow_dispatch:
 
 permissions:
@@ -17,8 +18,15 @@ concurrency:
 
 jobs:
   build:
+    name: Minecraft ${{ matrix.game }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { game: "26.4", dir: minecraft, java: "25", gradle: "9.8.0" }
+          - { game: "1.21", dir: minecraft-1.21, java: "21", gradle: "8.14.3" }
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -26,14 +34,13 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: ${{ matrix.java }}
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "9.8.0"
+          gradle-version: ${{ matrix.gradle }}
 
       - name: Build
-        id: build
-        working-directory: minecraft
+        working-directory: ${{ matrix.dir }}
         env:
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
@@ -42,7 +49,7 @@ jobs:
 
       # Dev only: while minecraft/.dump exists, publish the game's API signatures and the build log.
       - name: API dump
-        if: always() && hashFiles('minecraft/.dump') != ''
+        if: always() && matrix.dir == 'minecraft' && hashFiles('minecraft/.dump') != ''
         working-directory: minecraft
         run: |
           python3 ../.github/scripts/mc_api_dump.py ../api.txt "$(cat .dump)" 'net\.minecraft\.client\.gui\.|net\.fabricmc\.fabric\.api\.client\.(rendering|keymapping|keybinding)' || true
@@ -55,19 +62,43 @@ jobs:
       - name: Build log
         if: failure()
         run: |
+          mv build.log "build-${{ matrix.game }}.log"
           gh release view mc-dev -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create mc-dev -R "$GITHUB_REPOSITORY" --title "dev" --notes "служебное" --prerelease --latest=false
-          gh release upload mc-dev build.log -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload mc-dev "build-${{ matrix.game }}.log" -R "$GITHUB_REPOSITORY" --clobber
 
+      - name: Name the jar after both versions
+        run: |
+          mkdir -p dist
+          cp "$(ls ${{ matrix.dir }}/build/libs/*.jar | grep -v sources | head -1)" \
+            "dist/TgMusic-Lyrics-1.0.${{ github.run_number }}-mc${{ matrix.game }}.jar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod-${{ matrix.game }}
+          path: dist/*.jar
+
+  # Other branches only build: the jars are in the run's artifacts, players don't get them.
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/desktop-beta'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mod-*
+          path: dist
+          merge-multiple: true
       - name: Publish
-        if: success() && hashFiles('minecraft/.dump') == ''
+        if: hashFiles('minecraft/.dump') == ''
         run: |
           VERSION="1.0.${{ github.run_number }}"
-          JAR=$(ls minecraft/build/libs/*.jar | grep -v sources | head -1)
-          cp "$JAR" "TgMusic-Lyrics-$VERSION-mc26.4.jar"
           NOTES="$(git log -1 --pretty=%B | grep -vE '^(Co-Authored-By|Claude-Session):' | sed '/^$/N;/^\n$/D')"
-          gh release create "mc-v$VERSION" "TgMusic-Lyrics-$VERSION-mc26.4.jar" -R "$GITHUB_REPOSITORY" \
+          gh release create "mc-v$VERSION" dist/*.jar -R "$GITHUB_REPOSITORY" \
             --target "${{ github.sha }}" \
-            --title "Мод TgMusic Lyrics $VERSION для Minecraft 26.4" \
+            --title "Мод TgMusic Lyrics $VERSION для Minecraft 26.4 и 1.21" \
             --notes "$NOTES" \
             --prerelease --latest=false
